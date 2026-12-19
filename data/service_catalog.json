@@ -1,0 +1,80 @@
+[
+  {
+    "service_id": "CONN-SDWAN-01",
+    "name": "Managed Enterprise SD-WAN (Dual-Link HA)",
+    "category": "Connectivity",
+    "description": "Fully managed software-defined WAN with automated failover across fiber and 5G backup, centralized orchestration, and application-aware QoS for multi-branch enterprises.",
+    "compliance": ["ISO 27001", "PCI-DSS Ready"],
+    "sla_uptime_pct": 99.95,
+    "unit": "per branch / month",
+    "monthly_opex_usd": 420,
+    "one_time_capex_usd": 850,
+    "delivery_cost_ratio": 0.58,
+    "keywords": ["sd-wan", "branch", "mpls", "failover", "connectivity", "wan", "latency", "multi-site"]
+  },
+  {
+    "service_id": "CONN-5G-PRIV-02",
+    "name": "Private 5G & Edge Campus Connectivity",
+    "category": "Connectivity",
+    "description": "Dedicated local Private 5G cellular network with ultra-low latency (<15ms) and local breakout for remote industrial sites, mining pits, ports, and smart factories.",
+    "compliance": ["ISO 27001", "Industrial Safety Tier-1"],
+    "sla_uptime_pct": 99.99,
+    "unit": "per campus site / month",
+    "monthly_opex_usd": 8500,
+    "one_time_capex_usd": 45000,
+    "delivery_cost_ratio": 0.62,
+    "keywords": ["private 5g", "edge", "mining", "manufacturing", "iot", "low latency", "telemetry", "remote site"]
+  },
+  {
+    "service_id": "CLD-SOV-01",
+    "name": "Sovereign Hybrid Cloud & Active-Passive DR",
+    "category": "Cloud & Data Center",
+    "description": "In-country Tier-III sovereign cloud infrastructure with dedicated VPC isolation, automated cross-zone replication, RPO < 15 minutes, and RTO < 1 hour for regulated industries.",
+    "compliance": ["Data Residency", "ISO 27001", "Financial Regulator Ready", "SOC 2 Type II"],
+    "sla_uptime_pct": 99.99,
+    "unit": "per production cluster / month",
+    "monthly_opex_usd": 5200,
+    "one_time_capex_usd": 12000,
+    "delivery_cost_ratio": 0.55,
+    "keywords": ["sovereign cloud", "hybrid cloud", "disaster recovery", "dr", "rpo", "rto", "data residency", "banking", "fintech"]
+  },
+  {
+    "service_id": "SEC-ZTA-01",
+    "name": "Managed Zero-Trust SASE & 24/7 SOC",
+    "category": "Cybersecurity",
+    "description": "Zero-Trust Network Access (ZTNA), Cloud Web Application Firewall, SIEM/SOAR telemetry, and 24/7 managed Security Operations Center with automated threat containment.",
+    "compliance": ["ISO 27001", "NIST CSF", "PCI-DSS Ready"],
+    "sla_uptime_pct": 99.95,
+    "unit": "per 100 users / month",
+    "monthly_opex_usd": 1800,
+    "one_time_capex_usd": 4500,
+    "delivery_cost_ratio": 0.50,
+    "keywords": ["zero trust", "sase", "soc", "siem", "security", "waf", "compliance", "firewall", "cybersecurity"]
+  },
+  {
+    "service_id": "AI-GPU-01",
+    "name": "Sovereign Enterprise AI & GPU-as-a-Service",
+    "category": "Enterprise AI",
+    "description": "Dedicated in-country GPU compute cluster with private LLM hosting, RAG vector pipeline, PII guardrails, and zero external data retention for enterprise AI workloads.",
+    "compliance": ["Data Residency", "ISO 27001", "Zero Data Retention"],
+    "sla_uptime_pct": 99.9,
+    "unit": "per dedicated GPU node / month",
+    "monthly_opex_usd": 6800,
+    "one_time_capex_usd": 15000,
+    "delivery_cost_ratio": 0.60,
+    "keywords": ["gpu", "llm", "sovereign ai", "rag", "generative ai", "private ai", "inference", "computer vision"]
+  },
+  {
+    "service_id": "IOT-EDGE-01",
+    "name": "Managed Industrial IoT & Telemetry Platform",
+    "category": "IoT & Edge",
+    "description": "End-to-end IoT device ingestion, edge gateway processing, real-time fleet/equipment telemetry dashboard, and predictive maintenance anomaly alerts.",
+    "compliance": ["ISO 27001", "IEC 62443 Aligned"],
+    "sla_uptime_pct": 99.9,
+    "unit": "per 250 connected assets / month",
+    "monthly_opex_usd": 2400,
+    "one_time_capex_usd": 9000,
+    "delivery_cost_ratio": 0.54,
+    "keywords": ["iot", "telemetry", "sensor", "fleet", "predictive maintenance", "edge gateway", "industrial"]
+  }
+]
