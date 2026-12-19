@@ -47,15 +47,29 @@ class ProjectStore:
                 """
             )
             conn.execute("CREATE INDEX IF NOT EXISTS idx_projects_user ON rfp_projects(user_id, updated_at DESC)")
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS app_meta (
+                    key TEXT PRIMARY KEY,
+                    value TEXT NOT NULL
+                )
+                """
+            )
 
     def _seed_demo_projects_if_empty(self, user_id: str) -> None:
         if user_id != "demo-public":
             return
         with self._connect() as conn:
+            seeded = conn.execute(
+                "SELECT value FROM app_meta WHERE key = 'demo_projects_seeded'"
+            ).fetchone()
+            if seeded:
+                return
             count = conn.execute(
                 "SELECT COUNT(*) FROM rfp_projects WHERE user_id = ?", (user_id,)
             ).fetchone()[0]
             if count > 0:
+                conn.execute("INSERT OR REPLACE INTO app_meta (key, value) VALUES ('demo_projects_seeded', '1')")
                 return
 
         samples_dir = self.settings.data_dir / "sample_rfps"
@@ -97,6 +111,7 @@ class ProjectStore:
                     """,
                     (pid, user_id, title, client, itype, text, json.dumps(sources), now, now),
                 )
+            conn.execute("INSERT OR REPLACE INTO app_meta (key, value) VALUES ('demo_projects_seeded', '1')")
 
     def _row_to_dict(self, row: sqlite3.Row) -> dict:
         return {
