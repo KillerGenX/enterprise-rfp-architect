@@ -1,0 +1,15 @@
+services:
+  backend:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    ports:
+      - "8000:7860"
+    environment:
+      PORT: "7860"
+      APP_DEFAULT_MODE: "demo"
+      CORS_ORIGINS: "http://localhost:3000"
+      LLM_PROVIDER: "gemini"
+      GEMINI_API_KEY: "${GEMINI_API_KEY:-}"
+      OPENAI_API_KEY: "${OPENAI_API_KEY:-}"
+    restart: unless-stopped
