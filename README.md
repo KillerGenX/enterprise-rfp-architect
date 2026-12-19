@@ -57,7 +57,7 @@ Read the full design docs:
 ## Sprint Progress
 - [x] **Sprint 1:** Lean PRD, System Architecture, Synthetic Enterprise Catalog & Sample RFPs, Dual-Mode LLM Adapter, FastAPI Foundation
 - [x] **Sprint 2:** PII Guardrail, Hybrid RAG Retriever (BM25 + Semantic RRF), Dual-Mode RFP Analyzer, Mermaid Architecture Generator, 3-Year TCO/ROI Engine, Markdown Exporter, `pytest` Suite (9/9 passing)
-- [ ] **Sprint 3:** Next.js Workbench UI, Interactive Mermaid & TCO Sliders, Supabase Auth Integration
+- [x] **Sprint 3:** Next.js App Router Workbench UI (Static Export for Cloudflare Pages), Live Mermaid Renderer, Interactive TCO/ROI Sliders, Supabase Auth & Row Level Security SQL (`docs/supabase_schema.sql`)
 - [ ] **Sprint 4:** Docker for Hugging Face Spaces, Cloudflare Pages Deploy Config, GitHub Actions CI
 
 ---
@@ -71,8 +71,9 @@ Read the full design docs:
 - `POST /api/v1/tco/simulate` — Real-time interactive 3-Year TCO, Margin & ROI simulation
 - `POST /api/v1/export/markdown` — Export generated blueprint to Markdown
 
-## Quickstart (Local Backend — Sprint 2)
+## Quickstart (Full Stack Local)
 
+### 1. Backend (FastAPI — Port 8000)
 ```bash
 cd backend
 python -m venv .venv
@@ -87,6 +88,15 @@ pytest -v
 # Start FastAPI server
 uvicorn app.main:app --reload --port 8000
 ```
+
+### 2. Frontend (Next.js — Port 3000)
+```bash
+cd frontend
+npm install
+npm run dev
+```
+
+Open `http://localhost:3000` in your browser. For optional private workspace persistence, run [docs/supabase_schema.sql](docs/supabase_schema.sql) in Supabase SQL Editor and set `NEXT_PUBLIC_SUPABASE_URL` & `NEXT_PUBLIC_SUPABASE_ANON_KEY`.
 
 Then open `http://localhost:8000/docs` to explore the interactive OpenAPI Swagger UI.
 
