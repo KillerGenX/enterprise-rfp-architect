@@ -40,6 +40,28 @@ create index if not exists idx_rfp_projects_user_updated
   on public.rfp_projects (user_id, updated_at desc);
 
 -- ----------------------------------------------------------------------------
+-- SHARED ACROSS APPS: Multi-Treatment Product Catalog & Rate Card
+-- ----------------------------------------------------------------------------
+create table if not exists public.product_catalog (
+  user_id uuid not null references auth.users (id) on delete cascade,
+  service_id text not null,
+  treatment text not null default 'ICT Service',
+  billing_model text not null default 'OTC+MRC',
+  payload_json jsonb not null,
+  updated_at timestamptz not null default now(),
+  primary key (user_id, service_id)
+);
+
+alter table public.product_catalog enable row level security;
+
+drop policy if exists "Users manage own product_catalog" on public.product_catalog;
+create policy "Users manage own product_catalog"
+  on public.product_catalog
+  for all
+  using (auth.uid() = user_id)
+  with check (auth.uid() = user_id);
+
+-- ----------------------------------------------------------------------------
 -- SHARED ACROSS 4 APPS: Encrypted BYOK Credential Vault
 -- ----------------------------------------------------------------------------
 create table if not exists public.user_credentials (
