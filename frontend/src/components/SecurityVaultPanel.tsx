@@ -1,10 +1,11 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { ShieldCheck, Trash2 } from "lucide-react";
+import { KeyRound, ShieldCheck, Trash2 } from "lucide-react";
 import { clearCredentials, fetchCredentials, saveCredentials } from "@/lib/api";
 import { isSupabaseConfigured } from "@/lib/supabase";
 import type { AuthSession, MaskedCredentialsResponse } from "@/lib/types";
+import { BentoCard, TactileButton } from "@/components/ui/MotionPrimitives";
 
 interface SecurityVaultPanelProps {
   session: AuthSession | null;
@@ -71,7 +72,7 @@ export function SecurityVaultPanel({
       setOpenaiKey("");
       setNotice({
         type: "ok",
-        text: "Credentials encrypted at rest (AES-256 Fernet) and bound strictly to your user ID.",
+        text: "API keys encrypted at rest (AES-256 Fernet) and isolated to your account.",
       });
     } catch (err) {
       setNotice({
@@ -86,195 +87,166 @@ export function SecurityVaultPanel({
   const handleClear = async () => {
     if (!session) return;
     await clearCredentials(session);
-    setNotice({ type: "ok", text: "All stored BYOK keys permanently wiped." });
+    setNotice({ type: "ok", text: "All stored BYOK keys wiped cleanly." });
     await loadVault();
   };
 
   return (
-    <div className="h-full flex flex-col overflow-hidden bg-white dark:bg-[#0E1116]">
-      <div className="h-12 shrink-0 px-6 border-b border-[#E6E4DE] dark:border-[#1D222B] flex items-center justify-between">
-        <div className="flex items-center gap-3">
-          <h1 className="text-sm font-semibold tracking-tight">BYOK & Security Vault</h1>
-          <span className="text-[11px] font-mono text-teal-700 dark:text-teal-400">
-            {isSupabaseConfigured ? "Supabase Auth Connected" : "Local Multi-User Mode"}
-          </span>
+    <div className="max-w-4xl space-y-7">
+      <div className="flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-bold tracking-tight">BYOK & Security Vault</h1>
+          <p className="text-sm text-zinc-500 dark:text-zinc-400 mt-1">
+            Multi-user Supabase Auth + AES-256 encrypted Bring Your Own Key vault. Keys never return in plaintext.
+          </p>
         </div>
         {session && (vault?.has_gemini_key || vault?.has_openai_key) && (
-          <button
-            type="button"
-            onClick={handleClear}
-            className="inline-flex items-center gap-1 text-xs text-rose-600 dark:text-rose-400 hover:underline"
-          >
-            <Trash2 className="h-3.5 w-3.5" /> Revoke all keys
-          </button>
+          <TactileButton variant="danger" size="sm" onClick={handleClear}>
+            <Trash2 className="h-3.5 w-3.5" /> Wipe Stored Keys
+          </TactileButton>
         )}
       </div>
 
-      <div className="flex-1 overflow-y-auto">
+      {notice && (
+        <div
+          className={`rounded-xl px-4 py-3 text-xs flex items-center gap-2 border ${
+            notice.type === "err"
+              ? "border-rose-200 bg-rose-50 text-rose-700 dark:border-rose-900 dark:bg-rose-950/40 dark:text-rose-300"
+              : "border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300"
+          }`}
+        >
+          <ShieldCheck className="h-4 w-4 shrink-0" /> {notice.text}
+        </div>
+      )}
+
+      <BentoCard className="p-6 flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <div className="text-xs font-medium text-zinc-500">
+            {isSupabaseConfigured ? "Supabase Auth Connected" : "Local Multi-User Mode"}
+          </div>
+          <div className="text-base font-semibold mt-0.5">
+            {session ? session.email : "Public Demo Sandbox (Not Signed In)"}
+          </div>
+        </div>
+        {!session && (
+          <TactileButton variant="emerald" pill onClick={onOpenAuth}>
+            Sign In to Unlock BYOK
+          </TactileButton>
+        )}
+      </BentoCard>
+
+      <BentoCard className="overflow-hidden">
         <form
           onSubmit={handleSave}
-          className="max-w-4xl mx-auto divide-y divide-[#E6E4DE] dark:divide-[#1D222B]"
+          className="divide-y divide-zinc-100 dark:divide-[#262626]"
         >
-          {notice && (
-            <div
-              className={`px-6 py-3 text-xs flex items-center gap-2 ${
-                notice.type === "err"
-                  ? "text-rose-700 dark:text-rose-400 bg-rose-50/60 dark:bg-rose-950/20"
-                  : "text-teal-800 dark:text-teal-300 bg-teal-50/60 dark:bg-teal-950/20"
-              }`}
-            >
-              <ShieldCheck className="h-4 w-4 shrink-0" />
-              {notice.text}
-            </div>
-          )}
-
-          {/* Stripe 2-Col Section 1: Identity & Isolation */}
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-6 px-6 py-6">
+          <div className="p-6 grid grid-cols-1 md:grid-cols-3 gap-5">
             <div>
-              <h2 className="text-xs font-semibold">Workspace Identity</h2>
-              <p className="text-xs text-[#5C6270] dark:text-[#8C95A6] mt-1 leading-relaxed">
-                Public visitors stay in Demo Mode. Sign in with Supabase Auth to unlock multi-user RLS isolation and Live LLM credentials.
+              <h3 className="text-sm font-semibold">Default Providers</h3>
+              <p className="text-xs text-zinc-500 mt-1">
+                Configure default LLM engine & RAG vector strategy.
               </p>
             </div>
-            <div className="md:col-span-2 flex items-center justify-between border border-[#E6E4DE] dark:border-[#1D222B] rounded-lg px-4 py-3">
+            <div className="md:col-span-2 grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
               <div>
-                <div className="text-xs font-medium">
-                  {session ? session.email : "Not signed in (Demo Sandbox)"}
-                </div>
-                <div className="text-[11px] font-mono text-[#5C6270] dark:text-[#8C95A6] mt-0.5">
-                  {session ? `UID: ${session.userId}` : "Sign in to encrypt and store personal API keys"}
-                </div>
-              </div>
-              {!session && (
-                <button
-                  type="button"
-                  onClick={onOpenAuth}
-                  className="rounded-md bg-teal-600 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-teal-700"
-                >
-                  Sign In
-                </button>
-              )}
-            </div>
-          </div>
-
-          {/* Stripe 2-Col Section 2: Default Routing */}
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-6 px-6 py-6">
-            <div>
-              <h2 className="text-xs font-semibold">Model & Embedding Defaults</h2>
-              <p className="text-xs text-[#5C6270] dark:text-[#8C95A6] mt-1 leading-relaxed">
-                Choose your preferred Live LLM engine and whether custom RAG documents use free local vectors or your BYOK embedding API.
-              </p>
-            </div>
-            <div className="md:col-span-2 grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div>
-                <label className="block text-[11px] font-medium text-[#5C6270] dark:text-[#8C95A6] mb-1">
-                  Live LLM Provider
-                </label>
+                <label className="block text-zinc-500 mb-1.5">Live LLM</label>
                 <select
                   value={defaultProvider}
                   onChange={(e) => setDefaultProvider(e.target.value as "gemini" | "openai")}
-                  className="w-full rounded-md border border-[#E6E4DE] dark:border-[#1D222B] bg-transparent px-3 py-2 text-xs"
+                  className="w-full rounded-xl border border-zinc-200 dark:border-[#2E2E2E] bg-white dark:bg-[#1C1C1C] px-3 py-2"
                 >
                   <option value="gemini">Google Gemini API</option>
-                  <option value="openai">OpenAI / Custom Sovereign Endpoint</option>
+                  <option value="openai">OpenAI / Sovereign Endpoint</option>
                 </select>
               </div>
               <div>
-                <label className="block text-[11px] font-medium text-[#5C6270] dark:text-[#8C95A6] mb-1">
-                  RAG Embedding Engine
-                </label>
+                <label className="block text-zinc-500 mb-1.5">RAG Embedding</label>
                 <select
                   value={embeddingMode}
                   onChange={(e) => setEmbeddingMode(e.target.value as "local_free" | "byok_api")}
-                  className="w-full rounded-md border border-[#E6E4DE] dark:border-[#1D222B] bg-transparent px-3 py-2 text-xs"
+                  className="w-full rounded-xl border border-zinc-200 dark:border-[#2E2E2E] bg-white dark:bg-[#1C1C1C] px-3 py-2"
                 >
-                  <option value="local_free">Local Free (0 Cost Multilingual)</option>
-                  <option value="byok_api">BYOK API Vector (Gemini / OpenAI)</option>
+                  <option value="local_free">Local Free (0 Cost)</option>
+                  <option value="byok_api">BYOK API Vector</option>
                 </select>
               </div>
             </div>
           </div>
 
-          {/* Stripe 2-Col Section 3: Google Gemini Key */}
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-6 px-6 py-6">
+          <div className="p-6 grid grid-cols-1 md:grid-cols-3 gap-5">
             <div>
-              <h2 className="text-xs font-semibold">Google Gemini BYOK</h2>
-              <p className="text-xs text-[#5C6270] dark:text-[#8C95A6] mt-1 leading-relaxed">
-                Stored encrypted with AES-256 Fernet. Never returned in plaintext.
-              </p>
+              <h3 className="text-sm font-semibold flex items-center gap-1.5">
+                <KeyRound className="h-4 w-4 text-emerald-600" /> Google Gemini
+              </h3>
               {vault?.has_gemini_key && (
-                <div className="mt-2 inline-block font-mono text-[11px] text-teal-700 dark:text-teal-400">
-                  Active: {vault.gemini_key_masked}
+                <div className="mt-1.5 font-mono text-[11px] text-emerald-600 dark:text-emerald-400">
+                  Saved: {vault.gemini_key_masked}
                 </div>
               )}
             </div>
-            <div className="md:col-span-2 grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div className="md:col-span-2 grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
               <input
                 type="password"
                 value={geminiKey}
                 onChange={(e) => setGeminiKey(e.target.value)}
-                placeholder={vault?.has_gemini_key ? "Paste new key to rotate..." : "AIzaSy..."}
-                className="sm:col-span-2 rounded-md border border-[#E6E4DE] dark:border-[#1D222B] bg-transparent px-3 py-2 text-xs font-mono focus:outline-none focus:border-teal-600"
+                placeholder={vault?.has_gemini_key ? "Rotate key..." : "AIzaSy..."}
+                className="sm:col-span-2 rounded-xl border border-zinc-200 dark:border-[#2E2E2E] bg-transparent px-3 py-2 font-mono"
               />
               <input
                 type="text"
                 value={geminiModel}
                 onChange={(e) => setGeminiModel(e.target.value)}
-                className="rounded-md border border-[#E6E4DE] dark:border-[#1D222B] bg-transparent px-3 py-2 text-xs font-mono focus:outline-none focus:border-teal-600"
+                className="rounded-xl border border-zinc-200 dark:border-[#2E2E2E] bg-transparent px-3 py-2 font-mono"
               />
             </div>
           </div>
 
-          {/* Stripe 2-Col Section 4: OpenAI / Sovereign Custom Endpoint */}
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-6 px-6 py-6">
+          <div className="p-6 grid grid-cols-1 md:grid-cols-3 gap-5">
             <div>
-              <h2 className="text-xs font-semibold">OpenAI / Custom Endpoint</h2>
-              <p className="text-xs text-[#5C6270] dark:text-[#8C95A6] mt-1 leading-relaxed">
-                Works with OpenAI, OpenRouter, Azure OpenAI, vLLM, or Sovereign private LLM gateways.
+              <h3 className="text-sm font-semibold flex items-center gap-1.5">
+                <KeyRound className="h-4 w-4 text-emerald-600" /> OpenAI / Custom LLM
+              </h3>
+              <p className="text-xs text-zinc-500 mt-1">
+                Supports OpenAI, OpenRouter, Ollama, or Sovereign vLLM.
               </p>
               {vault?.has_openai_key && (
-                <div className="mt-2 inline-block font-mono text-[11px] text-teal-700 dark:text-teal-400">
-                  Active: {vault.openai_key_masked}
+                <div className="mt-1.5 font-mono text-[11px] text-emerald-600 dark:text-emerald-400">
+                  Saved: {vault.openai_key_masked}
                 </div>
               )}
             </div>
-            <div className="md:col-span-2 space-y-3">
+            <div className="md:col-span-2 space-y-3 text-xs">
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <input
                   type="password"
                   value={openaiKey}
                   onChange={(e) => setOpenaiKey(e.target.value)}
-                  placeholder={vault?.has_openai_key ? "Paste new key to rotate..." : "sk-..."}
-                  className="sm:col-span-2 rounded-md border border-[#E6E4DE] dark:border-[#1D222B] bg-transparent px-3 py-2 text-xs font-mono focus:outline-none focus:border-teal-600"
+                  placeholder={vault?.has_openai_key ? "Rotate key..." : "sk-..."}
+                  className="sm:col-span-2 rounded-xl border border-zinc-200 dark:border-[#2E2E2E] bg-transparent px-3 py-2 font-mono"
                 />
                 <input
                   type="text"
                   value={openaiModel}
                   onChange={(e) => setOpenaiModel(e.target.value)}
-                  className="rounded-md border border-[#E6E4DE] dark:border-[#1D222B] bg-transparent px-3 py-2 text-xs font-mono focus:outline-none focus:border-teal-600"
+                  className="rounded-xl border border-zinc-200 dark:border-[#2E2E2E] bg-transparent px-3 py-2 font-mono"
                 />
               </div>
               <input
                 type="url"
                 value={openaiBaseUrl}
                 onChange={(e) => setOpenaiBaseUrl(e.target.value)}
-                placeholder="https://api.openai.com/v1"
-                className="w-full rounded-md border border-[#E6E4DE] dark:border-[#1D222B] bg-transparent px-3 py-2 text-xs font-mono focus:outline-none focus:border-teal-600"
+                className="w-full rounded-xl border border-zinc-200 dark:border-[#2E2E2E] bg-transparent px-3 py-2 font-mono"
               />
             </div>
           </div>
 
-          <div className="px-6 py-5 flex justify-end">
-            <button
-              type="submit"
-              disabled={saving}
-              className="rounded-md bg-teal-600 hover:bg-teal-700 px-4 py-2 text-xs font-medium text-white disabled:opacity-50 transition"
-            >
-              {saving ? "Encrypting..." : "Save Encrypted Vault"}
-            </button>
+          <div className="px-6 py-4 flex justify-end bg-zinc-50/50 dark:bg-[#171717]">
+            <TactileButton type="submit" variant="emerald" pill disabled={saving}>
+              {saving ? "Encrypting..." : "Encrypt & Save Vault"}
+            </TactileButton>
           </div>
         </form>
-      </div>
+      </BentoCard>
     </div>
   );
 }

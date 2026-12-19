@@ -32,6 +32,7 @@ from app.schemas.rfp import (
     TCOBreakdown,
     TCOSimulateRequest,
 )
+from app.services.catalog_store import CatalogStore, parse_pricelist_or_quotation
 from app.services.document_ingestor import ingest_inputs
 from app.services.exporter import blueprint_to_markdown
 from app.services.knowledge_base import KnowledgeBaseStore
@@ -47,6 +48,7 @@ settings = get_settings()
 kb_store = KnowledgeBaseStore()
 cred_vault = CredentialVault()
 project_store = ProjectStore()
+catalog_store = CatalogStore()
 
 app = FastAPI(
     title=settings.app_name,
@@ -135,8 +137,58 @@ async def health_check() -> SystemStatusResponse:
 
 
 @app.get("/api/v1/catalog", response_model=list[ServiceCatalogItem], tags=["Catalog"])
-async def list_service_catalog() -> list[ServiceCatalogItem]:
-    return _load_catalog()
+async def list_service_catalog(
+    user: AuthenticatedUser = Depends(resolve_user),
+) -> list[ServiceCatalogItem]:
+    """List per-user Product Catalog & Rate Card across all 5 Commercial Treatments."""
+    return catalog_store.list_items(user.user_id)
+
+
+@app.post("/api/v1/catalog", response_model=ServiceCatalogItem, tags=["Catalog"])
+async def upsert_catalog_item(
+    item: ServiceCatalogItem,
+    user: AuthenticatedUser = Depends(resolve_user),
+) -> ServiceCatalogItem:
+    """Create or update a Product Catalog SKU manually (with Treatment, Billing Model, UoM & Pricing)."""
+    return catalog_store.upsert_item(user.user_id, item)
+
+
+@app.delete("/api/v1/catalog/{service_id}", tags=["Catalog"])
+async def delete_catalog_item(
+    service_id: str,
+    user: AuthenticatedUser = Depends(resolve_user),
+) -> dict[str, bool]:
+    deleted = catalog_store.delete_item(user.user_id, service_id)
+    if not deleted:
+        raise HTTPException(status_code=404, detail="SKU not found in your catalog.")
+    return {"deleted": True}
+
+
+@app.post("/api/v1/catalog/import", response_model=list[ServiceCatalogItem], tags=["Catalog"])
+async def import_catalog_pricelist_or_quotation(
+    file: UploadFile | None = File(default=None),
+    pasted_text: str = Form(default=""),
+    auto_save: bool = Form(default=False),
+    user: AuthenticatedUser = Depends(resolve_user),
+) -> list[ServiceCatalogItem]:
+    """Import pricing SKUs from Excel (.xlsx), CSV, PDF/DOCX quotation, or pasted quotation text."""
+    raw = await file.read() if file is not None else None
+    fname = file.filename if file is not None and file.filename else ""
+    try:
+        parsed = parse_pricelist_or_quotation(filename=fname, raw_bytes=raw, pasted_text=pasted_text)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"Failed to parse pricing source: {exc}") from exc
+
+    if not parsed:
+        raise HTTPException(
+            status_code=400,
+            detail="Tidak ditemukan baris item harga yang valid. Pastikan ada nama item & nominal (Rp/IDR) atau kolom pricelist.",
+        )
+
+    if auto_save:
+        for item in parsed:
+            catalog_store.upsert_item(user.user_id, item)
+    return parsed
 
 
 @app.get("/api/v1/samples", response_model=list[SampleRFPSummary], tags=["Samples"])
@@ -403,7 +455,7 @@ async def analyze_rfp_endpoint(
             status_code=401,
             detail="Mode Live LLM membutuhkan Login (Supabase / Workspace Auth) atau BYOK API key pribadi.",
         )
-    catalog = _load_catalog()
+    catalog = catalog_store.list_items(user.user_id)
     vault_creds = cred_vault.get_decrypted_credentials(user.user_id) if user.is_authenticated else {}
     try:
         return await analyze_rfp(
@@ -420,8 +472,11 @@ async def analyze_rfp_endpoint(
 
 
 @app.post("/api/v1/tco/simulate", response_model=TCOBreakdown, tags=["Financials"])
-async def simulate_tco_endpoint(payload: TCOSimulateRequest) -> TCOBreakdown:
-    catalog = _load_catalog()
+async def simulate_tco_endpoint(
+    payload: TCOSimulateRequest,
+    user: AuthenticatedUser = Depends(resolve_user),
+) -> TCOBreakdown:
+    catalog = catalog_store.list_items(user.user_id)
     catalog_by_id = {item.service_id: item for item in catalog}
     invalid_ids = [item.service_id for item in payload.items if item.service_id not in catalog_by_id]
     if invalid_ids:

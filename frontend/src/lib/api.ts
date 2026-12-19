@@ -9,6 +9,7 @@ import type {
   OutputLanguage,
   ProjectRecord,
   SampleRFPSummary,
+  ServiceCatalogItem,
   SolutionBlueprintResponse,
   TCOBreakdown,
   TCOSimulateRequest,
@@ -292,4 +293,55 @@ export async function deleteProject(
     headers: authHeaders(session),
   });
   if (!res.ok) throw new Error(`Delete project failed (HTTP ${res.status})`);
+}
+
+// --- Dynamic Multi-Treatment Product Catalog & Rate Card (v4.0) ---
+
+export async function listCatalog(
+  session: AuthSession | null
+): Promise<ServiceCatalogItem[]> {
+  const res = await fetch(`${API_BASE}/api/v1/catalog`, {
+    headers: authHeaders(session),
+    cache: "no-store",
+  });
+  return handleJson<ServiceCatalogItem[]>(res);
+}
+
+export async function upsertCatalogItem(
+  item: ServiceCatalogItem,
+  session: AuthSession | null
+): Promise<ServiceCatalogItem> {
+  const res = await fetch(`${API_BASE}/api/v1/catalog`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...authHeaders(session) },
+    body: JSON.stringify(item),
+  });
+  return handleJson<ServiceCatalogItem>(res);
+}
+
+export async function deleteCatalogItem(
+  serviceId: string,
+  session: AuthSession | null
+): Promise<void> {
+  const res = await fetch(`${API_BASE}/api/v1/catalog/${encodeURIComponent(serviceId)}`, {
+    method: "DELETE",
+    headers: authHeaders(session),
+  });
+  if (!res.ok) throw new Error(`Delete SKU failed (HTTP ${res.status})`);
+}
+
+export async function importCatalogSource(
+  params: { file?: File | null; pastedText?: string; autoSave?: boolean },
+  session: AuthSession | null
+): Promise<ServiceCatalogItem[]> {
+  const fd = new FormData();
+  if (params.file) fd.append("file", params.file);
+  if (params.pastedText) fd.append("pasted_text", params.pastedText);
+  fd.append("auto_save", params.autoSave ? "true" : "false");
+  const res = await fetch(`${API_BASE}/api/v1/catalog/import`, {
+    method: "POST",
+    headers: authHeaders(session),
+    body: fd,
+  });
+  return handleJson<ServiceCatalogItem[]>(res);
 }

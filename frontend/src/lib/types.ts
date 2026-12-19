@@ -1,5 +1,37 @@
 export type CurrencyCode = "IDR" | "USD";
 export type OutputLanguage = "id" | "en";
+export type ProductTreatment =
+  | "Connectivity"
+  | "Cloud & DC"
+  | "ICT Service"
+  | "License Software"
+  | "Hardware / CPE";
+export type BillingModel = "OTC+MRC" | "ARC" | "One-Time" | "Man-Day";
+
+export interface ServiceCatalogItem {
+  service_id: string;
+  name: string;
+  name_id: string;
+  category: string;
+  category_id: string;
+  treatment: ProductTreatment;
+  billing_model: BillingModel;
+  description: string;
+  description_id: string;
+  compliance: string[];
+  sla_uptime_pct: number;
+  unit: string;
+  unit_id: string;
+  default_qty: number;
+  monthly_opex_usd: number;
+  one_time_capex_usd: number;
+  annual_price_usd: number;
+  monthly_opex_idr: number;
+  one_time_capex_idr: number;
+  annual_price_idr: number;
+  delivery_cost_ratio: number;
+  keywords: string[];
+}
 
 export interface SampleRFPSummary {
   sample_id: string;
@@ -116,6 +148,8 @@ export interface LineItemFinancials {
   service_id: string;
   name: string;
   category: string;
+  treatment: ProductTreatment;
+  billing_model: BillingModel;
   unit: string;
   quantity: number;
   one_time_capex: number;
@@ -127,12 +161,23 @@ export interface LineItemFinancials {
   gross_margin_pct: number;
 }
 
+export interface TreatmentSummary {
+  treatment: ProductTreatment;
+  item_count: number;
+  gross_tco: number;
+  delivery_cost: number;
+  gross_margin: number;
+  gross_margin_pct: number;
+  share_pct: number;
+}
+
 export interface TCOBreakdown {
   currency: CurrencyCode;
   usd_to_idr_rate: number;
   contract_months: number;
   discount_pct: number;
   line_items: LineItemFinancials[];
+  treatment_breakdown: TreatmentSummary[];
   total_capex: number;
   total_monthly_opex: number;
   year_1_cost: number;

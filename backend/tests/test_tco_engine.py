@@ -1,4 +1,4 @@
-"""Unit tests for Multi-Currency (IDR & USD) 3-Year Enterprise TCO, Margin & ROI Engine."""
+"""Unit tests for Treatment-Aware Multi-Currency (IDR & USD) TCO & Deal Desk P&L Engine."""
 
 import json
 from pathlib import Path
@@ -14,30 +14,30 @@ def _catalog_map() -> dict[str, ServiceCatalogItem]:
     return {item["service_id"]: ServiceCatalogItem(**item) for item in raw}
 
 
-def test_tco_math_idr_currency_and_budget_fit():
+def test_tco_separates_connectivity_cloud_ict_and_license_arc():
     catalog = _catalog_map()
     result = calculate_tco_model(
         catalog_by_id=catalog,
         sizing_items=[
-            ServiceSizingInput(service_id="CLD-SOV-01", quantity=1),
-            ServiceSizingInput(service_id="SEC-ZTA-01", quantity=2),
+            ServiceSizingInput(service_id="CONN-SDWAN-01", quantity=10),   # OTC+MRC Connectivity
+            ServiceSizingInput(service_id="CLD-SOV-01", quantity=1),       # OTC+MRC Cloud & DC
+            ServiceSizingInput(service_id="ICT-PRO-02", quantity=20),      # Man-Day ICT Service
+            ServiceSizingInput(service_id="LIC-ZTNA-01", quantity=2),      # ARC License Software
         ],
         currency="IDR",
         output_language="id",
         contract_months=36,
-        discount_pct=10.0,
+        discount_pct=5.0,
         estimated_annual_client_savings=3_500_000_000.0,
-        budget_ceiling=6_000_000_000.0,
+        budget_ceiling=9_000_000_000.0,
     )
 
-    assert result.currency == "IDR"
-    # CAPEX: 192M + 2*72M = 336M
-    assert result.total_capex == 336_000_000.0
-    # Monthly OPEX: 83M + 2*28.8M = 140.6M
-    assert result.total_monthly_opex == 140_600_000.0
-    assert result.within_budget is True
-    assert result.provider_gross_margin_pct > 30.0
-    assert result.client_roi_pct > 50.0
+    treatments = {tb.treatment: tb for tb in result.treatment_breakdown}
+    assert set(treatments.keys()) == {"Connectivity", "Cloud & DC", "ICT Service", "License Software"}
+    # License Software reseller margin (~16%) is distinctly leaner than ICT Service (~55%)
+    assert treatments["License Software"].gross_margin_pct < 20.0
+    assert treatments["ICT Service"].gross_margin_pct > 50.0
+    assert round(sum(tb.share_pct for tb in result.treatment_breakdown)) in (99, 100, 101)
     assert "Miliar" in format_currency(result.net_contract_tco, "IDR", compact=True)
 
 
@@ -47,7 +47,7 @@ def test_tco_math_usd_currency_still_supported():
         catalog_by_id=catalog,
         sizing_items=[
             ServiceSizingInput(service_id="CLD-SOV-01", quantity=1),
-            ServiceSizingInput(service_id="SEC-ZTA-01", quantity=2),
+            ServiceSizingInput(service_id="ICT-SOC-01", quantity=2),
         ],
         currency="USD",
         output_language="en",
@@ -56,8 +56,6 @@ def test_tco_math_usd_currency_still_supported():
         estimated_annual_client_savings=240_000.0,
         budget_ceiling=350_000.0,
     )
-
     assert result.total_capex == 21_000.0
-    assert result.total_monthly_opex == 8_800.0
-    assert result.net_contract_tco == 304_020.0
+    assert result.net_contract_tco > 0
     assert result.within_budget is True

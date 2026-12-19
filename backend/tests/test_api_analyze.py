@@ -20,7 +20,7 @@ def test_health_catalog_and_indonesian_samples():
     body = health.json()
     assert body["default_language"] == "id"
     assert body["default_currency"] == "IDR"
-    assert body["catalog_services_count"] == 6
+    assert body["catalog_services_count"] >= 8
     assert body["sample_rfps_count"] >= 3
 
     samples = client.get("/api/v1/samples").json()

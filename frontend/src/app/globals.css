@@ -7,35 +7,23 @@
   --font-mono: "Cascadia Code", "JetBrains Mono", Consolas, ui-monospace, SFMono-Regular, monospace;
 }
 
-:root {
-  --bg-canvas: #faf9f6;
-  --bg-surface: #ffffff;
-  --bg-rail: #f5f4f0;
-  --border-hairline: #e6e4de;
-  --ink-primary: #111315;
-  --ink-secondary: #5c6270;
-}
-
-.dark {
-  --bg-canvas: #090b0e;
-  --bg-surface: #0e1116;
-  --bg-rail: #0b0d12;
-  --border-hairline: #1d222b;
-  --ink-primary: #f2f3f5;
-  --ink-secondary: #8c95a6;
-}
-
 body {
-  background-color: var(--bg-canvas);
-  color: var(--ink-primary);
+  background-color: #f8f9fa;
+  color: #111827;
   font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+}
+
+.dark body,
+html.dark body {
+  background-color: #121212;
+  color: #ededed;
 }
 
 .tabular-nums {
   font-variant-numeric: tabular-nums;
 }
 
-/* Native desktop-style slim scrollbars */
+/* Crisp custom scrollbars */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
@@ -44,9 +32,9 @@ body {
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: rgba(120, 125, 138, 0.25);
+  background: rgba(107, 114, 128, 0.25);
   border-radius: 9999px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(120, 125, 138, 0.45);
+  background: rgba(107, 114, 128, 0.45);
 }

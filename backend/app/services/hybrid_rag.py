@@ -166,21 +166,21 @@ class HybridCatalogRetriever:
             )
             if m:
                 return max(1, min(20, int(m.group(1))))
-        elif item.service_id == "SEC-ZTA-01":
+        elif item.service_id in ("SEC-ZTA-01", "ICT-SOC-01", "LIC-ZTNA-01"):
             m = re.search(
                 r"(\d+)\s+(?:internal\s+)?(?:employee|employees|user|users|staff|staf|karyawan|pengguna)",
                 lower,
             )
             if m:
                 return max(1, math.ceil(int(m.group(1)) / 100))
-        elif item.service_id == "IOT-EDGE-01":
+        elif item.service_id in ("IOT-EDGE-01", "HW-IOT-01"):
             m = re.search(
                 r"(\d+)\s+(?:unit\s+|heavy\s+)?(?:haul\s+trucks|alat\s+berat|armada|equipment|assets|aset|devices|sensors|sensor)",
                 lower,
             )
             if m:
                 return max(1, math.ceil(int(m.group(1)) / 250))
-        return 1
+        return max(1, item.default_qty)
 
     def retrieve(
         self,

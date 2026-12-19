@@ -6,32 +6,45 @@ from pydantic import BaseModel, Field
 
 CurrencyCode = Literal["IDR", "USD"]
 OutputLanguage = Literal["id", "en"]
+ProductTreatment = Literal[
+    "Connectivity",
+    "Cloud & DC",
+    "ICT Service",
+    "License Software",
+    "Hardware / CPE",
+]
+BillingModel = Literal["OTC+MRC", "ARC", "One-Time", "Man-Day"]
 
 
 class ServiceCatalogItem(BaseModel):
     service_id: str
     name: str
     name_id: str = ""
-    category: str
+    category: str = "ICT Service"
     category_id: str = ""
-    description: str
+    treatment: ProductTreatment = "ICT Service"
+    billing_model: BillingModel = "OTC+MRC"
+    description: str = ""
     description_id: str = ""
-    compliance: list[str]
-    sla_uptime_pct: float
-    unit: str
+    compliance: list[str] = Field(default_factory=lambda: ["ISO 27001"])
+    sla_uptime_pct: float = 99.9
+    unit: str = "Unit"
     unit_id: str = ""
-    monthly_opex_usd: float
-    one_time_capex_usd: float
+    default_qty: int = Field(default=1, ge=1)
+    monthly_opex_usd: float = 0.0
+    one_time_capex_usd: float = 0.0
+    annual_price_usd: float = 0.0
     monthly_opex_idr: float = 0.0
     one_time_capex_idr: float = 0.0
-    delivery_cost_ratio: float = Field(ge=0.0, le=1.0)
-    keywords: list[str]
+    annual_price_idr: float = 0.0
+    delivery_cost_ratio: float = Field(default=0.55, ge=0.0, le=0.98)
+    keywords: list[str] = Field(default_factory=list)
 
     def localized_name(self, lang: OutputLanguage) -> str:
         return self.name_id if (lang == "id" and self.name_id) else self.name
 
     def localized_category(self, lang: OutputLanguage) -> str:
-        return self.category_id if (lang == "id" and self.category_id) else self.category
+        return self.treatment or (self.category_id if (lang == "id" and self.category_id) else self.category)
 
     def localized_unit(self, lang: OutputLanguage) -> str:
         return self.unit_id if (lang == "id" and self.unit_id) else self.unit
@@ -45,6 +58,11 @@ class ServiceCatalogItem(BaseModel):
         if currency == "IDR":
             return self.monthly_opex_idr or (self.monthly_opex_usd * usd_to_idr)
         return self.monthly_opex_usd
+
+    def annual_price_for(self, currency: CurrencyCode, usd_to_idr: float = 16000.0) -> float:
+        if currency == "IDR":
+            return self.annual_price_idr or (self.annual_price_usd * usd_to_idr)
+        return self.annual_price_usd
 
 
 class SampleRFPSummary(BaseModel):
@@ -219,6 +237,8 @@ class LineItemFinancials(BaseModel):
     service_id: str
     name: str
     category: str
+    treatment: ProductTreatment = "ICT Service"
+    billing_model: BillingModel = "OTC+MRC"
     unit: str
     quantity: int
     one_time_capex: float
@@ -230,12 +250,23 @@ class LineItemFinancials(BaseModel):
     gross_margin_pct: float
 
 
+class TreatmentSummary(BaseModel):
+    treatment: ProductTreatment
+    item_count: int
+    gross_tco: float
+    delivery_cost: float
+    gross_margin: float
+    gross_margin_pct: float
+    share_pct: float
+
+
 class TCOBreakdown(BaseModel):
     currency: CurrencyCode = "IDR"
     usd_to_idr_rate: float = 16000.0
     contract_months: int = 36
     discount_pct: float = Field(default=0.0, ge=0.0, le=40.0)
     line_items: list[LineItemFinancials]
+    treatment_breakdown: list[TreatmentSummary] = Field(default_factory=list)
     total_capex: float
     total_monthly_opex: float
     year_1_cost: float

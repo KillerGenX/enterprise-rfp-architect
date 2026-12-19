@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { FileUp, Search, Trash2 } from "lucide-react";
+import { CheckCircle2, Database, FileUp, Search, Trash2 } from "lucide-react";
 import {
   deleteKBDocument,
   listKBDocuments,
@@ -13,6 +13,7 @@ import type {
   KBCitationHit,
   KBDocumentSummary,
 } from "@/lib/types";
+import { BentoCard, TactileButton } from "@/components/ui/MotionPrimitives";
 
 interface KnowledgeBasePanelProps {
   session: AuthSession | null;
@@ -87,20 +88,20 @@ export function KnowledgeBasePanel({
   };
 
   return (
-    <div className="h-full flex flex-col overflow-hidden">
-      {/* Top Bar */}
-      <div className="h-12 shrink-0 px-6 border-b border-[#E6E4DE] dark:border-[#1D222B] flex items-center justify-between gap-4 bg-white dark:bg-[#0E1116]">
-        <div className="flex items-center gap-3 min-w-0">
-          <h1 className="text-sm font-semibold tracking-tight">Knowledge Base</h1>
-          <span className="text-xs text-[#5C6270] dark:text-[#8C95A6] truncate">
-            {session ? `Private workspace (${session.email})` : "Public demo sandbox"}
-          </span>
+    <div className="space-y-7">
+      <div className="flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-bold tracking-tight">Knowledge Base (RAG)</h1>
+          <p className="text-sm text-zinc-500 dark:text-zinc-400 mt-1">
+            Upload reference PDFs, playbooks, or SLA guides. Supports both Local Free (0 Cost) and BYOK API embeddings with live Hit Testing.
+          </p>
         </div>
-        <div className="flex items-center gap-2">
+
+        <div className="flex flex-wrap items-center gap-2.5">
           <select
             value={embeddingMode}
             onChange={(e) => setEmbeddingMode(e.target.value as "local_free" | "byok_api")}
-            className="rounded-md border border-[#E6E4DE] dark:border-[#1D222B] bg-transparent px-2.5 py-1 text-xs"
+            className="rounded-xl border border-zinc-200 dark:border-[#2E2E2E] bg-white dark:bg-[#1C1C1C] px-3 py-2 text-xs font-medium"
           >
             <option value="local_free">Embedding: Local Free (0 Cost)</option>
             <option value="byok_api">Embedding: BYOK API Vector</option>
@@ -109,15 +110,15 @@ export function KnowledgeBasePanel({
             <select
               value={apiProvider}
               onChange={(e) => setApiProvider(e.target.value as "gemini" | "openai")}
-              className="rounded-md border border-[#E6E4DE] dark:border-[#1D222B] bg-transparent px-2 py-1 text-xs"
+              className="rounded-xl border border-zinc-200 dark:border-[#2E2E2E] bg-white dark:bg-[#1C1C1C] px-3 py-2 text-xs font-medium"
             >
               <option value="gemini">Gemini</option>
               <option value="openai">OpenAI</option>
             </select>
           )}
-          <label className="inline-flex items-center gap-1.5 rounded-md bg-teal-600 hover:bg-teal-700 px-3 py-1.5 text-xs font-medium text-white cursor-pointer transition">
-            <FileUp className="h-3.5 w-3.5" />
-            {uploading ? "Indexing..." : "Add Document"}
+          <label className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 px-4 py-2 text-xs font-semibold text-white cursor-pointer transition shadow-xs">
+            <FileUp className="h-4 w-4" />
+            {uploading ? "Indexing..." : "Upload Reference"}
             <input
               type="file"
               accept=".pdf,.docx,.txt,.md,.csv"
@@ -131,27 +132,29 @@ export function KnowledgeBasePanel({
 
       {feedback && (
         <div
-          className={`px-6 py-2 text-xs border-b border-[#E6E4DE] dark:border-[#1D222B] ${
+          className={`rounded-xl px-4 py-2.5 text-xs flex items-center gap-2 border ${
             feedback.type === "err"
-              ? "text-rose-700 dark:text-rose-400 bg-rose-50/70 dark:bg-rose-950/20"
-              : "text-teal-800 dark:text-teal-300 bg-teal-50/70 dark:bg-teal-950/20"
+              ? "border-rose-200 bg-rose-50 text-rose-700 dark:border-rose-900 dark:bg-rose-950/40 dark:text-rose-300"
+              : "border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300"
           }`}
         >
-          {feedback.text}
+          <CheckCircle2 className="h-4 w-4 shrink-0" /> {feedback.text}
         </div>
       )}
 
-      {/* Dify-Style 2-Pane Split: Left = Document Table | Right = Hit Testing Inspector */}
-      <div className="flex-1 flex flex-col lg:flex-row overflow-hidden">
-        {/* Left: Documents Inventory */}
-        <div className="lg:w-[56%] flex flex-col border-b lg:border-b-0 lg:border-r border-[#E6E4DE] dark:border-[#1D222B] overflow-y-auto bg-white dark:bg-[#0E1116]">
-          <div className="px-6 py-3 border-b border-[#E6E4DE] dark:border-[#1D222B] flex items-center justify-between text-xs">
-            <span className="font-medium">Indexed Sources ({docs.length})</span>
+      {/* Clean 2-Column Dify Bento Layout */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+        <BentoCard className="lg:col-span-7 overflow-hidden">
+          <div className="px-6 py-4 border-b border-zinc-100 dark:border-[#262626] flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <Database className="h-4 w-4 text-emerald-600" />
+              <h2 className="text-sm font-semibold">Indexed Documents ({docs.length})</h2>
+            </div>
             {!session && (
               <button
                 type="button"
                 onClick={onOpenAuth}
-                className="text-teal-700 dark:text-teal-400 hover:underline"
+                className="text-xs font-medium text-emerald-600 hover:underline cursor-pointer"
               >
                 Sign in for isolated private KB
               </button>
@@ -159,44 +162,36 @@ export function KnowledgeBasePanel({
           </div>
 
           {docs.length === 0 ? (
-            <div className="flex-1 flex flex-col items-center justify-center p-10 text-center">
-              <p className="text-sm font-medium">No custom documents indexed yet</p>
-              <p className="text-xs text-[#5C6270] dark:text-[#8C95A6] mt-1 max-w-sm">
-                Upload PDF playbooks, DOCX rate cards, SLA standards, or sanitized proposals. Every chunk is automatically cited during Solution Studio analysis.
-              </p>
+            <div className="p-12 text-center text-xs text-zinc-500">
+              No custom documents uploaded yet. Upload PDF/DOCX/MD files to ground proposals in your own enterprise library.
             </div>
           ) : (
             <table className="w-full text-left text-xs">
-              <thead className="border-b border-[#E6E4DE] dark:border-[#1D222B] text-[11px] text-[#5C6270] dark:text-[#8C95A6]">
+              <thead className="border-b border-zinc-100 dark:border-[#262626] text-[11px] uppercase tracking-wider text-zinc-500">
                 <tr>
-                  <th className="px-6 py-2.5 font-medium">Name</th>
-                  <th className="px-3 py-2.5 font-medium text-right">Pages</th>
-                  <th className="px-3 py-2.5 font-medium text-right">Chunks</th>
-                  <th className="px-3 py-2.5 font-medium">Engine</th>
-                  <th className="px-6 py-2.5 font-medium text-right">Action</th>
+                  <th className="px-6 py-3">Document</th>
+                  <th className="px-3 py-3 text-right">Pages</th>
+                  <th className="px-3 py-3 text-right">Chunks</th>
+                  <th className="px-3 py-3">Engine</th>
+                  <th className="px-6 py-3 text-right">Action</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-[#E6E4DE]/70 dark:divide-[#1D222B]/80">
+              <tbody className="divide-y divide-zinc-100 dark:divide-[#262626]">
                 {docs.map((d) => (
-                  <tr key={d.doc_id} className="hover:bg-stone-50/70 dark:hover:bg-white/[0.02]">
-                    <td className="px-6 py-3 font-medium truncate max-w-[240px]">
-                      {d.filename}
+                  <tr key={d.doc_id} className="hover:bg-zinc-50/70 dark:hover:bg-[#222]">
+                    <td className="px-6 py-3.5 font-semibold">{d.filename}</td>
+                    <td className="px-3 py-3.5 text-right font-mono">{d.page_count}</td>
+                    <td className="px-3 py-3.5 text-right font-mono">{d.chunk_count}</td>
+                    <td className="px-3 py-3.5">
+                      <span className="rounded-full bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 px-2.5 py-0.5 text-[10px] font-mono font-semibold">
+                        {d.embedding_mode}
+                      </span>
                     </td>
-                    <td className="px-3 py-3 text-right font-mono tabular-nums text-[#5C6270] dark:text-[#8C95A6]">
-                      {d.page_count}
-                    </td>
-                    <td className="px-3 py-3 text-right font-mono tabular-nums">
-                      {d.chunk_count}
-                    </td>
-                    <td className="px-3 py-3 font-mono text-[11px] text-teal-700 dark:text-teal-400">
-                      {d.embedding_mode} ({d.embedding_dim}d)
-                    </td>
-                    <td className="px-6 py-3 text-right">
+                    <td className="px-6 py-3.5 text-right">
                       <button
                         type="button"
                         onClick={() => void handleDelete(d.doc_id)}
-                        className="text-[#5C6270] hover:text-rose-600 dark:text-[#8C95A6] dark:hover:text-rose-400"
-                        aria-label="Delete document"
+                        className="text-zinc-400 hover:text-rose-600 cursor-pointer"
                       >
                         <Trash2 className="h-3.5 w-3.5 inline" />
                       </button>
@@ -206,73 +201,61 @@ export function KnowledgeBasePanel({
               </tbody>
             </table>
           )}
-        </div>
+        </BentoCard>
 
-        {/* Right: Dify-Style Retrieval Hit Testing Pane */}
-        <div className="lg:w-[44%] flex flex-col overflow-y-auto bg-[#FAF9F6] dark:bg-[#090B0E]">
-          <div className="px-6 py-3 border-b border-[#E6E4DE] dark:border-[#1D222B]">
-            <h2 className="text-xs font-semibold">Retrieval Hit Testing</h2>
-            <p className="text-[11px] text-[#5C6270] dark:text-[#8C95A6]">
-              Inspect Hybrid BM25 + Vector RRF recall before generating proposals
+        <BentoCard className="lg:col-span-5 p-6 space-y-4">
+          <div>
+            <h2 className="text-sm font-semibold">Retrieval Hit Testing</h2>
+            <p className="text-xs text-zinc-500 mt-0.5">
+              Verify chunk recall scores (Hybrid BM25 + Vector RRF) directly.
             </p>
           </div>
-
-          <form
-            onSubmit={handleHitTest}
-            className="p-5 border-b border-[#E6E4DE] dark:border-[#1D222B] space-y-2.5"
-          >
+          <form onSubmit={handleHitTest} className="space-y-3">
             <textarea
               rows={3}
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Enter source query (e.g. 'persyaratan OJK Sovereign Cloud dan SLA GPU')..."
-              className="w-full rounded-md border border-[#E6E4DE] dark:border-[#1D222B] bg-white dark:bg-[#0E1116] p-2.5 text-xs focus:outline-none focus:border-teal-600"
+              placeholder="e.g. standar OJK Sovereign Cloud & SLA GPU..."
+              className="w-full rounded-xl border border-zinc-200 dark:border-[#2E2E2E] bg-zinc-50/50 dark:bg-[#151515] p-3 text-xs focus:outline-none focus:border-emerald-500"
             />
             <div className="flex justify-end">
-              <button
+              <TactileButton
                 type="submit"
+                variant="dark"
+                pill
                 disabled={searching || !query.trim()}
-                className="inline-flex items-center gap-1.5 rounded-md bg-stone-900 dark:bg-teal-600 px-3.5 py-1.5 text-xs font-medium text-white hover:opacity-90 disabled:opacity-40 transition"
               >
                 <Search className="h-3.5 w-3.5" />
                 {searching ? "Testing..." : "Run Hit Test"}
-              </button>
+              </TactileButton>
             </div>
           </form>
 
-          <div className="flex-1 divide-y divide-[#E6E4DE] dark:divide-[#1D222B]">
-            {hits.length === 0 ? (
-              <div className="p-8 text-center text-xs text-[#5C6270] dark:text-[#8C95A6]">
-                Matching chunks and Hybrid RRF scores will appear here.
-              </div>
-            ) : (
-              hits.map((h) => (
-                <div key={h.chunk_id} className="px-6 py-4 space-y-2">
-                  <div className="flex items-center justify-between text-[11px]">
-                    <span className="font-medium text-teal-700 dark:text-teal-400">
-                      {h.filename} · Hal {h.page_number}
-                    </span>
-                    <span className="font-mono text-[#5C6270] dark:text-[#8C95A6]">
-                      RRF {h.hybrid_rrf_score.toFixed(4)}
-                    </span>
-                  </div>
-                  <div className="h-1 w-full rounded-full bg-[#E6E4DE] dark:bg-[#1D222B] overflow-hidden">
-                    <div
-                      className="h-full bg-teal-600"
-                      style={{ width: `${Math.min(100, Math.max(15, h.vector_score * 100))}%` }}
-                    />
-                  </div>
-                  <p className="text-xs leading-relaxed text-[#5C6270] dark:text-[#B4BAC6]">
-                    {h.snippet}
-                  </p>
-                  <div className="text-[10px] font-mono text-[#5C6270] dark:text-[#8C95A6]">
-                    Vector {h.vector_score.toFixed(3)} · BM25 {h.bm25_score.toFixed(2)} · {h.embedding_mode}
-                  </div>
+          <div className="space-y-3 pt-2">
+            {hits.map((h) => (
+              <div
+                key={h.chunk_id}
+                className="rounded-xl border border-zinc-200 dark:border-[#2A2A2A] p-3.5 space-y-1.5"
+              >
+                <div className="flex justify-between text-[11px] font-mono">
+                  <span className="font-semibold text-emerald-600 dark:text-emerald-400">
+                    {h.filename} · p.{h.page_number}
+                  </span>
+                  <span className="text-zinc-500">RRF {h.hybrid_rrf_score.toFixed(4)}</span>
                 </div>
-              ))
-            )}
+                <div className="h-1.5 rounded-full bg-zinc-100 dark:bg-zinc-800 overflow-hidden">
+                  <div
+                    className="h-full bg-emerald-500 rounded-full"
+                    style={{ width: `${Math.min(100, Math.max(18, h.vector_score * 100))}%` }}
+                  />
+                </div>
+                <p className="text-xs text-zinc-600 dark:text-zinc-300 leading-relaxed">
+                  {h.snippet}
+                </p>
+              </div>
+            ))}
           </div>
-        </div>
+        </BentoCard>
       </div>
     </div>
   );

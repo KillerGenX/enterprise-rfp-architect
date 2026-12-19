@@ -203,7 +203,7 @@ def _build_mermaid_architecture(
     else:
         lines.append('        SITE["Kantor Cabang / Gerai & Pengguna Internal"]' if lang == "id" else '        SITE["Enterprise Branches & Workforce"]')
 
-    if "IOT-EDGE-01" in ids:
+    if "HW-IOT-01" in ids or "IOT-EDGE-01" in ids:
         lines.append('        IOT["Sensor IoT Industri & Edge Gateway"]')
     lines.append("    end")
 
@@ -215,8 +215,8 @@ def _build_mermaid_architecture(
     else:
         lines.append('        CONN["Enterprise Private WAN Backbone"]')
 
-    if "SEC-ZTA-01" in ids:
-        lines.append('        SEC["Zero-Trust SASE Gateway & Managed SOC 24/7"]')
+    if "ICT-SOC-01" in ids or "LIC-ZTNA-01" in ids or "SEC-ZTA-01" in ids:
+        lines.append('        SEC["Zero-Trust SASE License & Managed SOC 24/7"]')
     lines.append("    end")
 
     lines.append(f'    subgraph Core["{core_title}"]')
@@ -224,17 +224,17 @@ def _build_mermaid_architecture(
         lines.append('        CLD["Sovereign Hybrid Cloud + Active-Passive DRC"]')
     if "AI-GPU-01" in ids:
         lines.append('        AI["Klaster GPU Berdaulat + Private RAG & PII Guardrail"]')
-    if "IOT-EDGE-01" in ids:
+    if "HW-IOT-01" in ids or "IOT-EDGE-01" in ids:
         lines.append('        TEL["Hub Telemetri Real-Time & Predictive Maintenance"]')
-    if "CLD-SOV-01" not in ids and "AI-GPU-01" not in ids and "IOT-EDGE-01" not in ids:
+    if "CLD-SOV-01" not in ids and "AI-GPU-01" not in ids and "HW-IOT-01" not in ids and "IOT-EDGE-01" not in ids:
         lines.append('        CLD["Platform Layanan Enterprise Terkelola"]')
     lines.append("    end")
 
     lines.append("    SITE --> CONN")
-    if "IOT-EDGE-01" in ids:
+    if "HW-IOT-01" in ids or "IOT-EDGE-01" in ids:
         lines.append("    IOT --> CONN")
 
-    ingress = "SEC" if "SEC-ZTA-01" in ids else None
+    ingress = "SEC" if ("ICT-SOC-01" in ids or "LIC-ZTNA-01" in ids or "SEC-ZTA-01" in ids) else None
     if ingress:
         lines.append("    CONN --> SEC")
 
@@ -243,11 +243,11 @@ def _build_mermaid_architecture(
         lines.append(f"    {src} --> CLD")
     if "AI-GPU-01" in ids:
         lines.append("    CLD --> AI" if "CLD-SOV-01" in ids else f"    {src} --> AI")
-    if "IOT-EDGE-01" in ids:
+    if "HW-IOT-01" in ids or "IOT-EDGE-01" in ids:
         lines.append(f"    {src} --> TEL")
         if "AI-GPU-01" in ids:
             lines.append("    TEL --> AI")
-    if "CLD-SOV-01" not in ids and "AI-GPU-01" not in ids and "IOT-EDGE-01" not in ids:
+    if "CLD-SOV-01" not in ids and "AI-GPU-01" not in ids and "HW-IOT-01" not in ids and "IOT-EDGE-01" not in ids:
         lines.append(f"    {src} --> CLD")
 
     return "\n".join(lines)
