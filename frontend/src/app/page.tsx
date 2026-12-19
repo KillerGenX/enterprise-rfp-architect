@@ -3,7 +3,9 @@
 import { useCallback, useEffect, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import {
+  AlertCircle,
   Boxes,
+  CheckCircle2,
   Database,
   FolderKanban,
   KeyRound,
@@ -69,10 +71,19 @@ export default function EnterpriseStudioRoot() {
   const [newLang, setNewLang] = useState<OutputLanguage>("id");
   const [newCurrency, setNewCurrency] = useState<CurrencyCode>("IDR");
 
-  // Execution State
+  // Execution State & Global Toast Feedback
   const [running, setRunning] = useState(false);
   const [exportingFmt, setExportingFmt] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [toast, setToast] = useState<{ id: number; tone: "ok" | "err"; text: string } | null>(null);
+
+  const notify = useCallback((text: string, tone: "ok" | "err" = "ok") => {
+    const id = Date.now();
+    setToast({ id, tone, text });
+    setTimeout(() => {
+      setToast((curr) => (curr?.id === id ? null : curr));
+    }, 3400);
+  }, []);
 
   const isSidebarExpanded =
     sidebarMode === "expanded" || (sidebarMode === "hover" && sidebarHovered);
@@ -91,6 +102,7 @@ export default function EnterpriseStudioRoot() {
       const next = !prev;
       document.documentElement.classList.toggle("dark", next);
       window.localStorage.setItem("supabase-studio-theme", next ? "dark" : "light");
+      notify(next ? "Switched to Dark Mode" : "Switched to Light Mode");
       return next;
     });
   };
@@ -131,31 +143,43 @@ export default function EnterpriseStudioRoot() {
   const handleCreateProject = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newTitle.trim()) return;
-    const created = await createProject(
-      {
-        title: newTitle.trim(),
-        client_label: newClient.trim(),
-        input_type: newType,
-        output_language: newLang,
-        currency: newCurrency,
-      },
-      session
-    );
-    if (session?.authType === "supabase") {
-      void syncProjectToSupabase(session.userId, created);
+    try {
+      const created = await createProject(
+        {
+          title: newTitle.trim(),
+          client_label: newClient.trim(),
+          input_type: newType,
+          output_language: newLang,
+          currency: newCurrency,
+        },
+        session
+      );
+      let syncNote = "";
+      if (session?.authType === "supabase") {
+        const res = await syncProjectToSupabase(session.userId, created);
+        syncNote = res.synced ? " (Synced to Supabase RLS)" : "";
+      }
+      setProjects((prev) => [created, ...prev]);
+      setActiveProjectId(created.id);
+      setNav("projects");
+      setNewTitle("");
+      setNewClient("");
+      setNewProjModal(false);
+      notify(`Created project "${created.title}"${syncNote}`);
+    } catch (err) {
+      notify(err instanceof Error ? err.message : "Failed to create project", "err");
     }
-    setProjects((prev) => [created, ...prev]);
-    setActiveProjectId(created.id);
-    setNav("projects");
-    setNewTitle("");
-    setNewClient("");
-    setNewProjModal(false);
   };
 
-  const handleDeleteProject = async (id: string) => {
-    await deleteProject(id, session);
-    setProjects((prev) => prev.filter((p) => p.id !== id));
-    if (activeProjectId === id) setActiveProjectId(null);
+  const handleDeleteProject = async (id: string, title: string) => {
+    try {
+      await deleteProject(id, session);
+      setProjects((prev) => prev.filter((p) => p.id !== id));
+      if (activeProjectId === id) setActiveProjectId(null);
+      notify(`Deleted project "${title}"`);
+    } catch (err) {
+      notify(err instanceof Error ? err.message : "Failed to delete project", "err");
+    }
   };
 
   const handleRunAnalysis = async (params: {
@@ -208,8 +232,13 @@ export default function EnterpriseStudioRoot() {
         void syncProjectToSupabase(session.userId, saved);
       }
       setProjects((prev) => prev.map((p) => (p.id === saved.id ? saved : p)));
+      notify(
+        `Blueprint ${bp.blueprint_id} ready · ${bp.matched_services.length} SKUs & ${bp.pii_report.total_redactions} PII masked`
+      );
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Analysis failed");
+      const msg = err instanceof Error ? err.message : "Analysis failed";
+      setError(msg);
+      notify(msg, "err");
     } finally {
       setRunning(false);
     }
@@ -236,8 +265,11 @@ export default function EnterpriseStudioRoot() {
       a.download = filename;
       a.click();
       URL.revokeObjectURL(url);
+      notify(`Downloaded ${filename}`);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Export failed");
+      const msg = err instanceof Error ? err.message : "Export failed";
+      setError(msg);
+      notify(msg, "err");
     } finally {
       setExportingFmt(null);
     }
@@ -247,6 +279,8 @@ export default function EnterpriseStudioRoot() {
     const sb = getSupabaseClient();
     if (sb) await sb.auth.signOut();
     setSession(null);
+    setActiveProjectId(null);
+    notify("Signed out — switched to Free Demo Sandbox");
   };
 
   const navItems: { id: NavSection; label: string; icon: typeof FolderKanban; badge?: number }[] = [
@@ -444,7 +478,7 @@ export default function EnterpriseStudioRoot() {
                     isDark={isDark}
                     onSelectProject={(p) => setActiveProjectId(p.id)}
                     onOpenNewProject={() => setNewProjModal(true)}
-                    onDeleteProject={(id) => void handleDeleteProject(id)}
+                    onDeleteProject={(id, title) => void handleDeleteProject(id, title)}
                   />
                 )}
 
@@ -593,8 +627,44 @@ export default function EnterpriseStudioRoot() {
       <AuthModal
         open={authOpen}
         onClose={() => setAuthOpen(false)}
-        onAuthenticated={(s) => setSession(s)}
+        onAuthenticated={(s) => {
+          setSession(s);
+          notify(`Signed in as ${s.email} (LIVE RLS)`);
+        }}
       />
+
+      {/* Floating Animated Global Toast Feedback */}
+      <AnimatePresence>
+        {toast && (
+          <motion.div
+            key={toast.id}
+            initial={{ opacity: 0, y: 20, scale: 0.96 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: 12, scale: 0.96 }}
+            transition={{ duration: 0.18 }}
+            className={`fixed bottom-5 right-5 z-50 flex items-center gap-2.5 rounded-xl border px-4 py-3 text-xs font-medium shadow-xl backdrop-blur-md ${
+              toast.tone === "err"
+                ? "border-rose-300 bg-rose-50/95 text-rose-800 dark:border-rose-800 dark:bg-rose-950/95 dark:text-rose-200"
+                : "border-emerald-300 bg-white/95 text-zinc-900 dark:border-emerald-800 dark:bg-[#1C1C1C]/95 dark:text-zinc-100"
+            }`}
+          >
+            {toast.tone === "err" ? (
+              <AlertCircle className="h-4 w-4 text-rose-600 dark:text-rose-400 shrink-0" />
+            ) : (
+              <CheckCircle2 className="h-4 w-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+            )}
+            <span>{toast.text}</span>
+            <button
+              type="button"
+              onClick={() => setToast(null)}
+              className="ml-1 text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200 cursor-pointer"
+              aria-label="Dismiss notification"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   );
 }

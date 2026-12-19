@@ -22,7 +22,7 @@ interface ProjectsHubViewProps {
   isDark: boolean;
   onSelectProject: (proj: ProjectRecord) => void;
   onOpenNewProject: () => void;
-  onDeleteProject: (id: string) => void;
+  onDeleteProject: (id: string, title: string) => void;
 }
 
 const DONUT_COLORS = ["#10B981", "#3B82F6", "#F59E0B", "#8B5CF6", "#EC4899"];
@@ -51,35 +51,57 @@ export function ProjectsHubView({
     });
   }, [projects, search, typeFilter]);
 
-  // Analytics computed live from user's projects
+  // 100% REAL live calculations — ZERO hardcoded placeholder values!
   const analyzedProjects = projects.filter((p) => p.blueprint !== null);
-  const totalPipelineIdr = projects.reduce((sum, p) => {
-    if (!p.net_tco) return sum;
-    return sum + (p.currency === "USD" ? p.net_tco * 16000 : p.net_tco);
-  }, 0);
 
-  const avgMargin = analyzedProjects.length
+  const projectValuesIdr = projects.map((p) => ({
+    id: p.id,
+    title: p.title,
+    valueIdr: p.net_tco ? (p.currency === "USD" ? p.net_tco * 16000 : p.net_tco) : 0,
+  }));
+
+  const totalPipelineIdr = projectValuesIdr.reduce((sum, item) => sum + item.valueIdr, 0);
+  const maxDealIdr = Math.max(1, ...projectValuesIdr.map((i) => i.valueIdr));
+
+  const avgMargin: number | null = analyzedProjects.length
     ? analyzedProjects.reduce(
         (acc, p) => acc + (p.blueprint?.tco_financials.provider_gross_margin_pct || 0),
         0
       ) / analyzedProjects.length
-    : 42.4;
+    : null;
 
+  // Real Core (Connectivity + Cloud & DC + ICT Service) vs Reseller (License Software + Hardware / CPE) split
+  let coreTotal = 0;
+  let resellerTotal = 0;
+  for (const p of analyzedProjects) {
+    for (const tb of p.blueprint?.tco_financials.treatment_breakdown || []) {
+      if (tb.treatment === "License Software" || tb.treatment === "Hardware / CPE") {
+        resellerTotal += tb.gross_tco;
+      } else {
+        coreTotal += tb.gross_tco;
+      }
+    }
+  }
+  const combinedTreatTotal = coreTotal + resellerTotal;
+  const corePct = combinedTreatTotal > 0 ? Math.round((coreTotal / combinedTreatTotal) * 100) : null;
+  const resellerPct = corePct !== null ? 100 - corePct : null;
+
+  // Real Workspace Stages Donut
+  const draftCount = projects.length - analyzedProjects.length;
   const stageDonut = [
-    { name: "Analyzed", value: analyzedProjects.length || 0 },
-    { name: "Draft", value: Math.max(0, projects.length - analyzedProjects.length) },
-  ].filter((d) => d.value > 0);
-  if (stageDonut.length === 0) stageDonut.push({ name: "Empty", value: 1 });
+    ...(analyzedProjects.length > 0 ? [{ name: "Pitch Ready", value: analyzedProjects.length }] : []),
+    ...(draftCount > 0 ? [{ name: "Draft", value: draftCount }] : []),
+  ];
 
+  // Real Input Channels Donut
   const typeCounts = projects.reduce<Record<string, number>>((acc, p) => {
     const key = p.input_type.replace("_thread", "").toUpperCase();
     acc[key] = (acc[key] || 0) + 1;
     return acc;
   }, {});
   const typeDonut = Object.entries(typeCounts).map(([name, value]) => ({ name, value }));
-  if (typeDonut.length === 0) typeDonut.push({ name: "KAK", value: 1 });
 
-  const sparkBars = [38, 52, 46, 70, 62, 85, 78, 94];
+  const emptyRingColor = isDark ? "#2A2A2A" : "#E5E7EB";
 
   return (
     <div className="space-y-8">
@@ -98,9 +120,9 @@ export function ProjectsHubView({
         </TactileButton>
       </div>
 
-      {/* Top 4 Visual Bento Cards (Fitshop Sparkline + Pepper Donut Rings) */}
+      {/* Top 4 Visual Bento Cards — 100% Live Data (Honest Empty States when 0) */}
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-5">
-        {/* Card 1: Total Pipeline Value + Mini Bar Sparkline */}
+        {/* Card 1: Total Pipeline Value + Real Per-Deal Bars */}
         <BentoCard className="p-5 flex flex-col justify-between">
           <div>
             <div className="text-xs font-medium text-zinc-500 dark:text-zinc-400">
@@ -111,27 +133,45 @@ export function ProjectsHubView({
                 {totalPipelineIdr > 0 ? formatMoney(totalPipelineIdr, "IDR", true) : "Rp 0"}
               </span>
               <span className="rounded-full bg-zinc-900 dark:bg-emerald-500/20 text-white dark:text-emerald-300 px-2 py-0.5 text-[10px] font-semibold">
-                {projects.length} deals
+                {projects.length} {projects.length === 1 ? "deal" : "deals"}
               </span>
             </div>
             <p className="text-[11px] text-zinc-500 dark:text-zinc-400 mt-1">
               {analyzedProjects.length} analyzed · {catalogCount} SKUs active
             </p>
           </div>
+
           <div className="mt-4 flex items-end gap-1.5 h-12">
-            {sparkBars.map((h, i) => (
-              <motion.div
-                key={i}
-                initial={{ height: 0 }}
-                animate={{ height: `${h}%` }}
-                transition={{ delay: i * 0.04, duration: 0.35 }}
-                className="flex-1 rounded-t-md bg-emerald-500/85 dark:bg-emerald-400/80"
-              />
-            ))}
+            {totalPipelineIdr === 0 ? (
+              Array.from({ length: 6 }).map((_, i) => (
+                <div
+                  key={i}
+                  className="flex-1 h-1.5 rounded-full bg-zinc-200 dark:bg-[#2A2A2A]"
+                />
+              ))
+            ) : (
+              projectValuesIdr.slice(0, 8).map((item, i) => {
+                const pct = item.valueIdr > 0 ? Math.max(18, Math.round((item.valueIdr / maxDealIdr) * 100)) : 10;
+                return (
+                  <motion.div
+                    key={item.id}
+                    title={`${item.title}: ${formatMoney(item.valueIdr, "IDR", true)}`}
+                    initial={{ height: 0 }}
+                    animate={{ height: `${pct}%` }}
+                    transition={{ delay: i * 0.04, duration: 0.3 }}
+                    className={`flex-1 rounded-t-md ${
+                      item.valueIdr > 0
+                        ? "bg-emerald-500/90 dark:bg-emerald-400/85"
+                        : "bg-zinc-200 dark:bg-[#2A2A2A]"
+                    }`}
+                  />
+                );
+              })
+            )}
           </div>
         </BentoCard>
 
-        {/* Card 2: Blended Gross Margin + Fitshop Split Bar */}
+        {/* Card 2: Blended Gross Margin + Real Core vs Reseller Split */}
         <BentoCard className="p-5 flex flex-col justify-between">
           <div>
             <div className="text-xs font-medium text-zinc-500 dark:text-zinc-400">
@@ -139,29 +179,54 @@ export function ProjectsHubView({
             </div>
             <div className="mt-2 flex items-baseline gap-2.5">
               <span className="text-2xl font-bold tracking-tight tabular-nums text-zinc-900 dark:text-zinc-100">
-                {avgMargin.toFixed(1)}%
+                {avgMargin !== null ? `${avgMargin.toFixed(1)}%` : "—"}
               </span>
-              <span className="rounded-full bg-emerald-50 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300 px-2 py-0.5 text-[10px] font-semibold">
-                Healthy
+              <span
+                className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                  avgMargin === null
+                    ? "bg-zinc-100 dark:bg-[#262626] text-zinc-500 dark:text-zinc-400"
+                    : avgMargin >= 35
+                    ? "bg-emerald-50 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300"
+                    : "bg-amber-50 dark:bg-amber-950 text-amber-700 dark:text-amber-300"
+                }`}
+              >
+                {avgMargin === null ? "No data" : avgMargin >= 35 ? "Healthy" : "Lean"}
               </span>
             </div>
             <p className="text-[11px] text-zinc-500 dark:text-zinc-400 mt-1">
               Connectivity & ICT vs Reseller License
             </p>
           </div>
-          <div className="mt-4 space-y-2">
-            <div className="flex h-9 w-full rounded-xl overflow-hidden gap-1 text-[11px] font-bold text-white">
-              <div className="bg-emerald-600 flex items-center justify-center w-[64%] rounded-l-xl">
-                64% Core
+
+          <div className="mt-4">
+            {corePct === null ? (
+              <div className="h-9 w-full rounded-xl bg-zinc-100 dark:bg-[#242424] border border-dashed border-zinc-200 dark:border-[#333] flex items-center justify-center text-[11px] text-zinc-400">
+                Analyze a project to view mix
               </div>
-              <div className="bg-zinc-900 dark:bg-zinc-700 flex items-center justify-center w-[36%] rounded-r-xl">
-                36% Lic
+            ) : (
+              <div className="flex h-9 w-full rounded-xl overflow-hidden gap-1 text-[11px] font-bold text-white">
+                {corePct > 0 && (
+                  <div
+                    className="bg-emerald-600 flex items-center justify-center rounded-l-xl"
+                    style={{ width: `${corePct}%` }}
+                  >
+                    {corePct >= 22 ? `${corePct}% Core` : `${corePct}%`}
+                  </div>
+                )}
+                {(resellerPct ?? 0) > 0 && (
+                  <div
+                    className="bg-zinc-900 dark:bg-zinc-700 flex items-center justify-center rounded-r-xl"
+                    style={{ width: `${resellerPct}%` }}
+                  >
+                    {(resellerPct ?? 0) >= 22 ? `${resellerPct}% Lic` : `${resellerPct}%`}
+                  </div>
+                )}
               </div>
-            </div>
+            )}
           </div>
         </BentoCard>
 
-        {/* Card 3: Pepper-Style Deal Stages Donut */}
+        {/* Card 3: Workspace Stages Donut (Honest Empty Ring when 0) */}
         <BentoCard className="p-5 flex flex-col justify-between">
           <div className="text-xs font-medium text-zinc-500 dark:text-zinc-400">
             Workspace Stages
@@ -171,25 +236,36 @@ export function ProjectsHubView({
               <ResponsiveContainer width="100%" height="100%">
                 <PieChart>
                   <Pie
-                    data={stageDonut}
+                    data={stageDonut.length > 0 ? stageDonut : [{ name: "None", value: 1 }]}
                     dataKey="value"
                     innerRadius={28}
                     outerRadius={42}
-                    paddingAngle={3}
+                    paddingAngle={stageDonut.length > 1 ? 3 : 0}
                     stroke="none"
                   >
-                    {stageDonut.map((_, idx) => (
-                      <Cell key={idx} fill={DONUT_COLORS[idx % DONUT_COLORS.length]} />
-                    ))}
+                    {(stageDonut.length > 0 ? stageDonut : [{ name: "None", value: 1 }]).map(
+                      (_, idx) => (
+                        <Cell
+                          key={idx}
+                          fill={
+                            stageDonut.length > 0
+                              ? DONUT_COLORS[idx % DONUT_COLORS.length]
+                              : emptyRingColor
+                          }
+                        />
+                      )
+                    )}
                   </Pie>
-                  <Tooltip
-                    contentStyle={{
-                      backgroundColor: isDark ? "#1C1C1C" : "#FFFFFF",
-                      borderColor: isDark ? "#2E2E2E" : "#E5E7EB",
-                      borderRadius: "10px",
-                      fontSize: "11px",
-                    }}
-                  />
+                  {stageDonut.length > 0 && (
+                    <Tooltip
+                      contentStyle={{
+                        backgroundColor: isDark ? "#1C1C1C" : "#FFFFFF",
+                        borderColor: isDark ? "#2E2E2E" : "#E5E7EB",
+                        borderRadius: "10px",
+                        fontSize: "11px",
+                      }}
+                    />
+                  )}
                 </PieChart>
               </ResponsiveContainer>
               <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none">
@@ -197,24 +273,29 @@ export function ProjectsHubView({
                 <span className="text-[9px] text-zinc-400">Total</span>
               </div>
             </div>
+
             <div className="space-y-1.5 text-xs flex-1 min-w-0">
-              {stageDonut.map((d, i) => (
-                <div key={d.name} className="flex items-center justify-between gap-2">
-                  <span className="inline-flex items-center gap-1.5 text-zinc-600 dark:text-zinc-300 truncate">
-                    <span
-                      className="h-2 w-2 rounded-full shrink-0"
-                      style={{ backgroundColor: DONUT_COLORS[i % DONUT_COLORS.length] }}
-                    />
-                    {d.name}
-                  </span>
-                  <span className="font-mono font-semibold tabular-nums">{d.value}</span>
-                </div>
-              ))}
+              {stageDonut.length === 0 ? (
+                <p className="text-[11px] text-zinc-400">No projects yet</p>
+              ) : (
+                stageDonut.map((d, i) => (
+                  <div key={d.name} className="flex items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1.5 text-zinc-600 dark:text-zinc-300 truncate">
+                      <span
+                        className="h-2 w-2 rounded-full shrink-0"
+                        style={{ backgroundColor: DONUT_COLORS[i % DONUT_COLORS.length] }}
+                      />
+                      {d.name}
+                    </span>
+                    <span className="font-mono font-semibold tabular-nums">{d.value}</span>
+                  </div>
+                ))
+              )}
             </div>
           </div>
         </BentoCard>
 
-        {/* Card 4: Pepper-Style Input Channels Donut */}
+        {/* Card 4: Input Channels Donut (Honest Empty Ring when 0) */}
         <BentoCard className="p-5 flex flex-col justify-between">
           <div className="text-xs font-medium text-zinc-500 dark:text-zinc-400">
             Input Channels
@@ -224,25 +305,36 @@ export function ProjectsHubView({
               <ResponsiveContainer width="100%" height="100%">
                 <PieChart>
                   <Pie
-                    data={typeDonut}
+                    data={typeDonut.length > 0 ? typeDonut : [{ name: "None", value: 1 }]}
                     dataKey="value"
                     innerRadius={28}
                     outerRadius={42}
-                    paddingAngle={3}
+                    paddingAngle={typeDonut.length > 1 ? 3 : 0}
                     stroke="none"
                   >
-                    {typeDonut.map((_, idx) => (
-                      <Cell key={idx} fill={DONUT_COLORS[(idx + 1) % DONUT_COLORS.length]} />
-                    ))}
+                    {(typeDonut.length > 0 ? typeDonut : [{ name: "None", value: 1 }]).map(
+                      (_, idx) => (
+                        <Cell
+                          key={idx}
+                          fill={
+                            typeDonut.length > 0
+                              ? DONUT_COLORS[(idx + 1) % DONUT_COLORS.length]
+                              : emptyRingColor
+                          }
+                        />
+                      )
+                    )}
                   </Pie>
-                  <Tooltip
-                    contentStyle={{
-                      backgroundColor: isDark ? "#1C1C1C" : "#FFFFFF",
-                      borderColor: isDark ? "#2E2E2E" : "#E5E7EB",
-                      borderRadius: "10px",
-                      fontSize: "11px",
-                    }}
-                  />
+                  {typeDonut.length > 0 && (
+                    <Tooltip
+                      contentStyle={{
+                        backgroundColor: isDark ? "#1C1C1C" : "#FFFFFF",
+                        borderColor: isDark ? "#2E2E2E" : "#E5E7EB",
+                        borderRadius: "10px",
+                        fontSize: "11px",
+                      }}
+                    />
+                  )}
                 </PieChart>
               </ResponsiveContainer>
               <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none">
@@ -250,19 +342,24 @@ export function ProjectsHubView({
                 <span className="text-[9px] text-zinc-400">Types</span>
               </div>
             </div>
+
             <div className="space-y-1.5 text-xs flex-1 min-w-0">
-              {typeDonut.slice(0, 3).map((d, i) => (
-                <div key={d.name} className="flex items-center justify-between gap-2">
-                  <span className="inline-flex items-center gap-1.5 text-zinc-600 dark:text-zinc-300 truncate">
-                    <span
-                      className="h-2 w-2 rounded-full shrink-0"
-                      style={{ backgroundColor: DONUT_COLORS[(i + 1) % DONUT_COLORS.length] }}
-                    />
-                    {d.name}
-                  </span>
-                  <span className="font-mono font-semibold tabular-nums">{d.value}</span>
-                </div>
-              ))}
+              {typeDonut.length === 0 ? (
+                <p className="text-[11px] text-zinc-400">No inputs yet</p>
+              ) : (
+                typeDonut.slice(0, 3).map((d, i) => (
+                  <div key={d.name} className="flex items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1.5 text-zinc-600 dark:text-zinc-300 truncate">
+                      <span
+                        className="h-2 w-2 rounded-full shrink-0"
+                        style={{ backgroundColor: DONUT_COLORS[(i + 1) % DONUT_COLORS.length] }}
+                      />
+                      {d.name}
+                    </span>
+                    <span className="font-mono font-semibold tabular-nums">{d.value}</span>
+                  </div>
+                ))
+              )}
             </div>
           </div>
         </BentoCard>
@@ -335,15 +432,19 @@ export function ProjectsHubView({
         </div>
       </div>
 
-      {/* Empty State */}
+      {/* Empty State / Grid / Table */}
       {filtered.length === 0 ? (
         <BentoCard className="p-14 flex flex-col items-center justify-center text-center">
           <div className="h-12 w-12 rounded-2xl bg-emerald-50 dark:bg-emerald-950/60 flex items-center justify-center mb-4">
             <FolderKanban className="h-6 w-6 text-emerald-600 dark:text-emerald-400" />
           </div>
-          <h3 className="text-base font-semibold">No projects found</h3>
+          <h3 className="text-base font-semibold">
+            {projects.length === 0 ? "Your workspace is ready" : "No matching projects"}
+          </h3>
           <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-1 max-w-sm">
-            Create your first KAK, TOR, or Email Scoping workspace to generate grounded solution blueprints and pitch decks.
+            {projects.length === 0
+              ? "Create your first KAK, TOR, or Email Scoping workspace to generate grounded solution blueprints, live slide decks, and Rupiah TCO models."
+              : "Try clearing your search or switching the channel filter."}
           </p>
           <div className="mt-5">
             <TactileButton variant="emerald" onClick={onOpenNewProject}>
@@ -352,7 +453,6 @@ export function ProjectsHubView({
           </div>
         </BentoCard>
       ) : layoutMode === "grid" ? (
-        /* Supabase-Style Spacious Project Grid */
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
           {filtered.map((p) => (
             <BentoCard
@@ -383,7 +483,7 @@ export function ProjectsHubView({
                   type="button"
                   onClick={(e) => {
                     e.stopPropagation();
-                    onDeleteProject(p.id);
+                    onDeleteProject(p.id, p.title);
                   }}
                   className="opacity-0 group-hover:opacity-100 p-1.5 rounded-lg text-zinc-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition cursor-pointer"
                   aria-label="Delete project"
@@ -412,7 +512,6 @@ export function ProjectsHubView({
           ))}
         </div>
       ) : (
-        /* Pepper-Style Breathable Deals Table */
         <BentoCard className="overflow-hidden">
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
@@ -469,7 +568,7 @@ export function ProjectsHubView({
                         type="button"
                         onClick={(e) => {
                           e.stopPropagation();
-                          onDeleteProject(p.id);
+                          onDeleteProject(p.id, p.title);
                         }}
                         className="p-1.5 rounded-lg text-zinc-400 hover:text-rose-600 cursor-pointer"
                       >

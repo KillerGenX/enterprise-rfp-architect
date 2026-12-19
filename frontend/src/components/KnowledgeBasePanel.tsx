@@ -70,6 +70,7 @@ export function KnowledgeBasePanel({
 
   const handleDelete = async (docId: string) => {
     await deleteKBDocument(docId, session);
+    setFeedback({ type: "ok", text: "Document removed from your Knowledge Base." });
     await refresh();
   };
 
@@ -79,7 +80,15 @@ export function KnowledgeBasePanel({
     setSearching(true);
     setFeedback(null);
     try {
-      setHits(await searchKBDocuments(query.trim(), session, 6));
+      const results = await searchKBDocuments(query.trim(), session, 6);
+      setHits(results);
+      setFeedback({
+        type: "ok",
+        text:
+          results.length > 0
+            ? `Found ${results.length} matching chunk(s) across your Knowledge Base.`
+            : `No matching chunks found for "${query.trim()}". Upload relevant PDF/DOCX docs first.`,
+      });
     } catch (err) {
       setFeedback({ type: "err", text: err instanceof Error ? err.message : "Search failed" });
     } finally {

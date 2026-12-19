@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import {
   ArrowLeft,
@@ -92,16 +92,27 @@ export function ProjectWorkspaceView({
   const [lang, setLang] = useState<OutputLanguage>(project.output_language);
   const [currency, setCurrency] = useState<CurrencyCode>(project.currency);
 
-  // Interactive Financials local state
+  // Interactive Financials state (always synced to latest blueprint — zero stale placeholders!)
   const [simulating, setSimulating] = useState(false);
+  const [tcoSavedTick, setTcoSavedTick] = useState(false);
   const [discountPct, setDiscountPct] = useState(bp?.tco_financials.discount_pct ?? 5);
   const [contractMonths, setContractMonths] = useState(bp?.tco_financials.contract_months ?? 36);
   const [annualSavings, setAnnualSavings] = useState(
-    Math.round(bp?.tco_financials.estimated_annual_client_savings ?? 4_500_000_000)
+    Math.round(bp?.tco_financials.estimated_annual_client_savings ?? 0)
   );
   const [budgetCap, setBudgetCap] = useState(
     bp?.tco_financials.budget_ceiling ? String(Math.round(bp.tco_financials.budget_ceiling)) : ""
   );
+
+  useEffect(() => {
+    if (!bp) return;
+    setDiscountPct(bp.tco_financials.discount_pct);
+    setContractMonths(bp.tco_financials.contract_months);
+    setAnnualSavings(Math.round(bp.tco_financials.estimated_annual_client_savings));
+    setBudgetCap(
+      bp.tco_financials.budget_ceiling ? String(Math.round(bp.tco_financials.budget_ceiling)) : ""
+    );
+  }, [bp?.blueprint_id]);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -143,6 +154,8 @@ export function ProjectWorkspaceView({
         budget_ceiling: Number.isNaN(capNum) ? null : capNum,
       });
       onTcoUpdated(updated);
+      setTcoSavedTick(true);
+      setTimeout(() => setTcoSavedTick(false), 1800);
     } finally {
       setSimulating(false);
     }
@@ -402,17 +415,24 @@ export function ProjectWorkspaceView({
                   )}
                 </div>
 
-                <TactileButton
-                  variant="emerald"
-                  size="lg"
-                  pill
-                  disabled={running || (briefText.trim().length < 20 && files.length === 0)}
-                  onClick={() => void handleRun()}
-                  className="w-full"
-                >
-                  <Sparkles className="h-4 w-4" />
-                  {running ? "Synthesizing..." : "Generate Solution Blueprint"}
-                </TactileButton>
+                <div className="space-y-2">
+                  <TactileButton
+                    variant="emerald"
+                    size="lg"
+                    pill
+                    disabled={running || (briefText.trim().length < 20 && files.length === 0)}
+                    onClick={() => void handleRun()}
+                    className="w-full"
+                  >
+                    <Sparkles className="h-4 w-4" />
+                    {running ? "Synthesizing..." : "Generate Solution Blueprint"}
+                  </TactileButton>
+                  {briefText.trim().length < 20 && files.length === 0 && (
+                    <p className="text-[11px] text-center text-zinc-500">
+                      Attach a PDF/DOCX or enter at least 20 characters of brief to run analysis.
+                    </p>
+                  )}
+                </div>
               </BentoCard>
             </div>
           )}
@@ -731,11 +751,15 @@ export function ProjectWorkspaceView({
                           Net 3Y Benefit: {formatMoney(tco.contract_client_net_benefit, cur, true)}
                         </p>
                       </div>
-                      {simulating && (
+                      {simulating ? (
                         <span className="inline-flex items-center gap-1 text-xs text-emerald-600">
-                          <RefreshCw className="h-3.5 w-3.5 animate-spin" /> Updating
+                          <RefreshCw className="h-3.5 w-3.5 animate-spin" /> Updating...
                         </span>
-                      )}
+                      ) : tcoSavedTick ? (
+                        <span className="inline-flex items-center gap-1 text-xs text-emerald-600 dark:text-emerald-400">
+                          <CheckCircle2 className="h-3.5 w-3.5" /> Saved
+                        </span>
+                      ) : null}
                     </div>
                     <div className="h-48 w-full">
                       <ResponsiveContainer width="100%" height="100%">
