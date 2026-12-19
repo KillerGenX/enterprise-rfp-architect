@@ -317,17 +317,27 @@ class CatalogStore:
             )
 
     def _ensure_seeded(self, user_id: str) -> None:
+        # Only auto-seed synthetic SKUs for public Demo Mode visitors.
+        # Authenticated users start with a clean empty private catalog!
+        if user_id != "demo-public":
+            return
         with self._connect() as conn:
             row = conn.execute(
                 "SELECT 1 FROM catalog_seed_meta WHERE user_id = ?", (user_id,)
             ).fetchone()
             if row:
                 return
-            catalog_path = self.settings.data_dir / "service_catalog.json"
-            if not catalog_path.exists():
-                return
-            raw = json.loads(catalog_path.read_text(encoding="utf-8"))
-            now = datetime.now(timezone.utc).isoformat()
+            self.seed_starter_items(user_id)
+
+    def seed_starter_items(self, user_id: str) -> list[ServiceCatalogItem]:
+        """Explicitly load the 8 synthetic starter SKUs into a user's catalog."""
+        catalog_path = self.settings.data_dir / "service_catalog.json"
+        if not catalog_path.exists():
+            return []
+        raw = json.loads(catalog_path.read_text(encoding="utf-8"))
+        now = datetime.now(timezone.utc).isoformat()
+        loaded: list[ServiceCatalogItem] = []
+        with self._connect() as conn:
             for item_dict in raw:
                 item = ServiceCatalogItem(**item_dict)
                 conn.execute(
@@ -337,10 +347,17 @@ class CatalogStore:
                     """,
                     (user_id, item.service_id, item.model_dump_json(), now),
                 )
+                loaded.append(item)
             conn.execute(
                 "INSERT OR REPLACE INTO catalog_seed_meta (user_id, seeded_at) VALUES (?, ?)",
                 (user_id, now),
             )
+        return loaded
+
+    def clear_all_items(self, user_id: str) -> int:
+        with self._connect() as conn:
+            cur = conn.execute("DELETE FROM product_catalog WHERE user_id = ?", (user_id,))
+        return cur.rowcount
 
     def list_items(self, user_id: str) -> list[ServiceCatalogItem]:
         self._ensure_seeded(user_id)

@@ -335,7 +335,7 @@ export default function EnterpriseStudioRoot() {
         </nav>
 
         {/* Bottom Supabase Sidebar Control Popover */}
-        <div className="p-3 border-t border-zinc-200/80 dark:border-[#262626] relative">
+        <div className="p-3 pb-12 border-t border-zinc-200/80 dark:border-[#262626] relative">
           <button
             type="button"
             onClick={() => setSidebarControlOpen((p) => !p)}

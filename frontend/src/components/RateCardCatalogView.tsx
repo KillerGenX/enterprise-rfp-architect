@@ -11,11 +11,14 @@ import {
   X,
 } from "lucide-react";
 import {
+  clearCatalog,
   deleteCatalogItem,
   formatMoney,
   importCatalogSource,
+  seedStarterCatalog,
   upsertCatalogItem,
 } from "@/lib/api";
+import { syncCatalogItemToSupabase } from "@/lib/supabase";
 import type {
   AuthSession,
   BillingModel,
@@ -114,6 +117,9 @@ export function RateCardCatalogView({
         annual_price_usd: Math.round((editModal.annual_price_idr / 16000) * 100) / 100,
       };
       await upsertCatalogItem(payload, session);
+      if (session?.authType === "supabase") {
+        void syncCatalogItemToSupabase(session.userId, payload);
+      }
       setEditModal(null);
       setToast(`Saved SKU ${payload.service_id} (${payload.treatment}).`);
       await onRefresh();
@@ -151,6 +157,9 @@ export function RateCardCatalogView({
     try {
       for (const item of previewItems) {
         await upsertCatalogItem(item, session);
+        if (session?.authType === "supabase") {
+          void syncCatalogItemToSupabase(session.userId, item);
+        }
       }
       setToast(`Imported ${previewItems.length} SKUs into your Product Catalog.`);
       setImportModal(false);
@@ -247,8 +256,59 @@ export function RateCardCatalogView({
         })}
       </div>
 
-      {/* Breathable Rate Card Table */}
+      {/* Breathable Rate Card Table or Clean Private Empty State */}
+      {items.length === 0 ? (
+        <BentoCard className="p-14 flex flex-col items-center justify-center text-center">
+          <div className="h-12 w-12 rounded-2xl bg-emerald-50 dark:bg-emerald-950/60 flex items-center justify-center mb-4">
+            <FileSpreadsheet className="h-6 w-6 text-emerald-600 dark:text-emerald-400" />
+          </div>
+          <h3 className="text-base font-semibold">Your Private Product Catalog is Empty</h3>
+          <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-1 max-w-md">
+            Start cleanly with your own pricelist (Excel/CSV), vendor quotation (PDF/DOCX), manual SKUs, or optionally load 8 starter templates.
+          </p>
+          <div className="mt-6 flex flex-wrap items-center justify-center gap-2.5">
+            <TactileButton
+              variant="emerald"
+              onClick={() => {
+                setImportModal(true);
+                setPreviewItems([]);
+              }}
+            >
+              <FileSpreadsheet className="h-4 w-4" /> Import Pricelist / Quotation
+            </TactileButton>
+            <TactileButton variant="outline" onClick={() => setEditModal({ ...EMPTY_SKU })}>
+              <Plus className="h-4 w-4" /> Add Manual SKU
+            </TactileButton>
+            <TactileButton
+              variant="ghost"
+              onClick={async () => {
+                await seedStarterCatalog(session);
+                setToast("Loaded 8 starter enterprise SKUs.");
+                await onRefresh();
+              }}
+            >
+              Load 8 Starter Templates
+            </TactileButton>
+          </div>
+        </BentoCard>
+      ) : (
       <BentoCard className="overflow-hidden">
+        <div className="px-6 py-3 border-b border-zinc-100 dark:border-[#262626] flex items-center justify-between">
+          <span className="text-xs font-medium text-zinc-500">
+            Showing {filtered.length} of {items.length} SKUs
+          </span>
+          <button
+            type="button"
+            onClick={async () => {
+              await clearCatalog(session);
+              setToast("Cleared all SKUs from your catalog.");
+              await onRefresh();
+            }}
+            className="text-[11px] text-zinc-400 hover:text-rose-500 transition cursor-pointer"
+          >
+            Clear all SKUs
+          </button>
+        </div>
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs">
             <thead className="border-b border-zinc-200 dark:border-[#2A2A2A] bg-zinc-50/70 dark:bg-[#171717] text-[11px] uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
@@ -341,6 +401,7 @@ export function RateCardCatalogView({
           </table>
         </div>
       </BentoCard>
+      )}
 
       {/* Manual Add / Edit SKU Modal */}
       {editModal && (

@@ -50,3 +50,22 @@ export async function syncProjectToSupabase(
   }
   return { synced: true };
 }
+
+export async function syncCatalogItemToSupabase(
+  userId: string,
+  item: { service_id: string; treatment: string; billing_model: string }
+): Promise<void> {
+  const client = getSupabaseClient();
+  if (!client) return;
+  await client.from("product_catalog").upsert(
+    {
+      user_id: userId,
+      service_id: item.service_id,
+      treatment: item.treatment,
+      billing_model: item.billing_model,
+      payload_json: item,
+      updated_at: new Date().toISOString(),
+    },
+    { onConflict: "user_id,service_id" }
+  );
+}

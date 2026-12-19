@@ -164,6 +164,23 @@ async def delete_catalog_item(
     return {"deleted": True}
 
 
+@app.delete("/api/v1/catalog", tags=["Catalog"])
+async def clear_catalog_items(
+    user: AuthenticatedUser = Depends(resolve_user),
+) -> dict[str, int]:
+    """Remove all SKUs from the current user's isolated catalog."""
+    removed = catalog_store.clear_all_items(user.user_id)
+    return {"deleted_count": removed}
+
+
+@app.post("/api/v1/catalog/seed-starter", response_model=list[ServiceCatalogItem], tags=["Catalog"])
+async def seed_starter_catalog(
+    user: AuthenticatedUser = Depends(resolve_user),
+) -> list[ServiceCatalogItem]:
+    """Optionally load the 8 starter enterprise SKUs into an empty workspace."""
+    return catalog_store.seed_starter_items(user.user_id)
+
+
 @app.post("/api/v1/catalog/import", response_model=list[ServiceCatalogItem], tags=["Catalog"])
 async def import_catalog_pricelist_or_quotation(
     file: UploadFile | None = File(default=None),
@@ -456,6 +473,9 @@ async def analyze_rfp_endpoint(
             detail="Mode Live LLM membutuhkan Login (Supabase / Workspace Auth) atau BYOK API key pribadi.",
         )
     catalog = catalog_store.list_items(user.user_id)
+    if not catalog:
+        # Fallback to baseline catalog ONLY during analysis if user hasn't added SKUs yet
+        catalog = _load_catalog()
     vault_creds = cred_vault.get_decrypted_credentials(user.user_id) if user.is_authenticated else {}
     try:
         return await analyze_rfp(
@@ -477,6 +497,8 @@ async def simulate_tco_endpoint(
     user: AuthenticatedUser = Depends(resolve_user),
 ) -> TCOBreakdown:
     catalog = catalog_store.list_items(user.user_id)
+    if not catalog:
+        catalog = _load_catalog()
     catalog_by_id = {item.service_id: item for item in catalog}
     invalid_ids = [item.service_id for item in payload.items if item.service_id not in catalog_by_id]
     if invalid_ids:

@@ -330,6 +330,24 @@ export async function deleteCatalogItem(
   if (!res.ok) throw new Error(`Delete SKU failed (HTTP ${res.status})`);
 }
 
+export async function clearCatalog(session: AuthSession | null): Promise<void> {
+  const res = await fetch(`${API_BASE}/api/v1/catalog`, {
+    method: "DELETE",
+    headers: authHeaders(session),
+  });
+  if (!res.ok) throw new Error(`Clear catalog failed (HTTP ${res.status})`);
+}
+
+export async function seedStarterCatalog(
+  session: AuthSession | null
+): Promise<ServiceCatalogItem[]> {
+  const res = await fetch(`${API_BASE}/api/v1/catalog/seed-starter`, {
+    method: "POST",
+    headers: authHeaders(session),
+  });
+  return handleJson<ServiceCatalogItem[]>(res);
+}
+
 export async function importCatalogSource(
   params: { file?: File | null; pastedText?: string; autoSave?: boolean },
   session: AuthSession | null
