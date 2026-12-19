@@ -1,5 +1,5 @@
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
-import type { SolutionBlueprintResponse } from "./types";
+import type { ProjectRecord } from "./types";
 
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || "";
 const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || "";
@@ -16,24 +16,37 @@ export function getSupabaseClient(): SupabaseClient | null {
   return cachedClient;
 }
 
-export async function saveBlueprintToSupabase(
+/**
+ * Best-effort cloud sync of a Project thread into Supabase `rfp_projects` (RLS-protected).
+ * Silently skips if the user hasn't executed docs/supabase_schema.sql in SQL Editor yet.
+ */
+export async function syncProjectToSupabase(
   userId: string,
-  blueprint: SolutionBlueprintResponse
-): Promise<void> {
+  project: ProjectRecord
+): Promise<{ synced: boolean; error?: string }> {
   const client = getSupabaseClient();
-  if (!client) {
-    throw new Error("Supabase environment variables are not configured.");
+  if (!client) return { synced: false };
+
+  const { error } = await client.from("rfp_projects").upsert(
+    {
+      id: project.id,
+      user_id: userId,
+      title: project.title,
+      client_label: project.client_label,
+      input_type: project.input_type,
+      output_language: project.output_language,
+      currency: project.currency,
+      brief_text: project.brief_text,
+      sources_json: project.sources,
+      blueprint_json: project.blueprint,
+      net_tco: project.net_tco,
+      updated_at: new Date().toISOString(),
+    },
+    { onConflict: "id" }
+  );
+
+  if (error) {
+    return { synced: false, error: error.message };
   }
-  const { error } = await client.from("rfp_blueprints").insert({
-    user_id: userId,
-    blueprint_id: blueprint.blueprint_id,
-    client_label: blueprint.client_label,
-    mode_used: blueprint.mode_used,
-    output_language: blueprint.output_language,
-    currency: blueprint.currency,
-    net_contract_tco: blueprint.tco_financials.net_contract_tco,
-    provider_gross_margin_pct: blueprint.tco_financials.provider_gross_margin_pct,
-    payload: blueprint,
-  });
-  if (error) throw new Error(error.message);
+  return { synced: true };
 }

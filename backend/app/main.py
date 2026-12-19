@@ -21,6 +21,9 @@ from app.schemas.rfp import (
     MaskedCredentialsResponse,
     PIIRedactRequest,
     PIIRedactResponse,
+    ProjectCreateRequest,
+    ProjectRecord,
+    ProjectUpdateRequest,
     SampleRFPSummary,
     SaveCredentialsRequest,
     ServiceCatalogItem,
@@ -35,6 +38,7 @@ from app.services.knowledge_base import KnowledgeBaseStore
 from app.services.pdf_exporter import blueprint_to_pdf_bytes
 from app.services.pii_guardrail import redact_pii
 from app.services.pptx_exporter import blueprint_to_pptx_bytes
+from app.services.projects import ProjectStore
 from app.services.rfp_analyzer import analyze_rfp
 from app.services.tco_engine import calculate_tco_model
 from app.services.xlsx_exporter import blueprint_to_xlsx_bytes
@@ -42,6 +46,7 @@ from app.services.xlsx_exporter import blueprint_to_xlsx_bytes
 settings = get_settings()
 kb_store = KnowledgeBaseStore()
 cred_vault = CredentialVault()
+project_store = ProjectStore()
 
 app = FastAPI(
     title=settings.app_name,
@@ -137,6 +142,77 @@ async def list_service_catalog() -> list[ServiceCatalogItem]:
 @app.get("/api/v1/samples", response_model=list[SampleRFPSummary], tags=["Samples"])
 async def list_sample_rfps() -> list[SampleRFPSummary]:
     return _load_sample_rfps()
+
+
+# --- Persistent Per-Project Thread History (v3.0) ---
+
+
+@app.get("/api/v1/projects", response_model=list[ProjectRecord], tags=["Projects"])
+async def list_projects(user: AuthenticatedUser = Depends(resolve_user)) -> list[ProjectRecord]:
+    """List persistent KAK/TOR/RFP project threads isolated to current user."""
+    return [ProjectRecord(**p) for p in project_store.list_projects(user.user_id)]
+
+
+@app.post("/api/v1/projects", response_model=ProjectRecord, tags=["Projects"])
+async def create_project(
+    payload: ProjectCreateRequest,
+    user: AuthenticatedUser = Depends(resolve_user),
+) -> ProjectRecord:
+    """Create a new persistent project thread for a KAK, TOR, RFP, or Email scoping deal."""
+    rec = project_store.create_project(
+        user_id=user.user_id,
+        title=payload.title,
+        client_label=payload.client_label,
+        input_type=payload.input_type,
+        output_language=payload.output_language,
+        currency=payload.currency,
+        brief_text=payload.brief_text,
+    )
+    return ProjectRecord(**rec)
+
+
+@app.get("/api/v1/projects/{project_id}", response_model=ProjectRecord, tags=["Projects"])
+async def get_project(
+    project_id: str,
+    user: AuthenticatedUser = Depends(resolve_user),
+) -> ProjectRecord:
+    rec = project_store.get_project(user.user_id, project_id)
+    if not rec:
+        raise HTTPException(status_code=404, detail="Project not found in your workspace.")
+    return ProjectRecord(**rec)
+
+
+@app.patch("/api/v1/projects/{project_id}", response_model=ProjectRecord, tags=["Projects"])
+async def update_project(
+    project_id: str,
+    payload: ProjectUpdateRequest,
+    user: AuthenticatedUser = Depends(resolve_user),
+) -> ProjectRecord:
+    rec = project_store.update_project(
+        user_id=user.user_id,
+        project_id=project_id,
+        title=payload.title,
+        client_label=payload.client_label,
+        output_language=payload.output_language,
+        currency=payload.currency,
+        brief_text=payload.brief_text,
+        sources=[s.model_dump() for s in payload.sources] if payload.sources is not None else None,
+        blueprint=payload.blueprint.model_dump() if payload.blueprint is not None else None,
+    )
+    if not rec:
+        raise HTTPException(status_code=404, detail="Project not found in your workspace.")
+    return ProjectRecord(**rec)
+
+
+@app.delete("/api/v1/projects/{project_id}", tags=["Projects"])
+async def delete_project(
+    project_id: str,
+    user: AuthenticatedUser = Depends(resolve_user),
+) -> dict[str, bool]:
+    ok = project_store.delete_project(user.user_id, project_id)
+    if not ok:
+        raise HTTPException(status_code=404, detail="Project not found in your workspace.")
+    return {"deleted": True}
 
 
 # --- Multi-Format Document Ingestion ---

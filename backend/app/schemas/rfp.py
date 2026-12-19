@@ -307,3 +307,41 @@ class SolutionBlueprintResponse(BaseModel):
     tco_financials: TCOBreakdown
     discovery_questions: list[str]
     llm_notes: str | None = None
+
+
+# --- Per-Project Thread History Schemas (v3.0) ---
+
+
+class ProjectCreateRequest(BaseModel):
+    title: str = Field(min_length=1, max_length=120)
+    client_label: str = ""
+    input_type: Literal["kak", "tor", "email_thread", "rfp"] = "kak"
+    output_language: OutputLanguage = "id"
+    currency: CurrencyCode = "IDR"
+    brief_text: str = ""
+
+
+class ProjectUpdateRequest(BaseModel):
+    title: str | None = None
+    client_label: str | None = None
+    output_language: OutputLanguage | None = None
+    currency: CurrencyCode | None = None
+    brief_text: str | None = None
+    sources: list[IngestedSourceSummary] | None = None
+    blueprint: SolutionBlueprintResponse | None = None
+
+
+class ProjectRecord(BaseModel):
+    id: str
+    user_id: str
+    title: str
+    client_label: str
+    input_type: str
+    output_language: OutputLanguage
+    currency: CurrencyCode
+    brief_text: str
+    sources: list[IngestedSourceSummary] = Field(default_factory=list)
+    blueprint: SolutionBlueprintResponse | None = None
+    net_tco: float | None = None
+    created_at: str
+    updated_at: str

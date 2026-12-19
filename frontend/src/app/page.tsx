@@ -1,12 +1,10 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  AlertCircle,
-  BookOpen,
-  Building2,
   Cpu,
   Database,
+  Download,
   FileSpreadsheet,
   FileText,
   FileUp,
@@ -14,31 +12,32 @@ import {
   Layers,
   LogIn,
   LogOut,
-  Mail,
   Moon,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Plus,
   Presentation,
-  ShieldAlert,
   ShieldCheck,
-  Sparkles,
   Sun,
+  Trash2,
   X,
 } from "lucide-react";
 import {
   analyzeRFP,
+  createProject,
+  deleteProject,
   exportDeliverable,
-  fetchSampleRFPs,
   formatMoney,
-  getApiBaseUrl,
   ingestDocuments,
+  listProjects,
+  updateProject,
 } from "@/lib/api";
-import { getSupabaseClient } from "@/lib/supabase";
+import { getSupabaseClient, syncProjectToSupabase } from "@/lib/supabase";
 import type {
   AuthSession,
   CurrencyCode,
-  IngestedSourceSummary,
   OutputLanguage,
-  SampleRFPSummary,
-  SolutionBlueprintResponse,
+  ProjectRecord,
   TCOBreakdown,
 } from "@/lib/types";
 import { AuthModal } from "@/components/AuthModal";
@@ -48,66 +47,50 @@ import { SecurityVaultPanel } from "@/components/SecurityVaultPanel";
 import { TCOSimulatorPanel } from "@/components/TCOSimulatorPanel";
 
 type AppView = "workspace" | "knowledge" | "settings";
-type DossierTab = "overview" | "grounding" | "commercials" | "risks";
-
-const FALLBACK_SAMPLE: SampleRFPSummary = {
-  sample_id: "kak_bank_hybrid_cloud_id",
-  title: "KAK Bank Nusantara — Hybrid Cloud, SD-WAN & Zero-Trust",
-  filename: "kak_bank_hybrid_cloud_id.md",
-  input_type: "kak",
-  language: "id",
-  content: `# KAK — Modernisasi Hybrid Cloud, SD-WAN & Zero-Trust PT Bank Nusantara Digital
-
-- **Instansi / Klien (Fiktif):** PT Bank Nusantara Digital Tbk
-- **Narahubung (PII Sintetis):** Budi Santoso (budi.santoso@banknusantara.example.com, +62-812-3456-7890)
-- **Pagu Anggaran 3 Tahun (Ceiling):** Rp 12 Miliar
-
-## Ruang Lingkup & Persyaratan Teknis
-1. **Konektivitas Multi-Cabang (SD-WAN):** Mengganti jalur MPLS lama di 25 cabang regional dengan Managed SD-WAN dual-link (Fiber + 5G).
-2. **Sovereign Hybrid Cloud & DRC:** Infrastruktur Hybrid Cloud dalam negeri sesuai PP 71/2019 & OJK, RPO < 15 menit, RTO < 1 jam.
-3. **Keamanan Siber Zero-Trust & SOC 24/7:** ZTNA untuk 500 karyawan internal dan Managed SOC 24/7 sesuai ISO 27001 & UU PDP.
-4. **Pilot Private AI Kebijakan Kredit:** Infrastruktur Private LLM dalam negeri tanpa mengirim data keluar Indonesia.`,
-};
+type DossierTab = "brief" | "matrix" | "financials" | "risks";
 
 export default function SolutionStudioApp() {
   const [view, setView] = useState<AppView>("workspace");
   const [isDark, setIsDark] = useState(false);
+  const [sourcesOpen, setSourcesOpen] = useState(true);
 
-  // Global output controls (UI stays English; deliverables default to Bahasa Indonesia + IDR!)
-  const [outputLanguage, setOutputLanguage] = useState<OutputLanguage>("id");
-  const [currency, setCurrency] = useState<CurrencyCode>("IDR");
-  const [mode, setMode] = useState<"demo" | "live">("demo");
-
-  // Multi-user Auth Session
+  // Auth Session (Real Supabase Auth + Demo Sandbox)
   const [session, setSession] = useState<AuthSession | null>(null);
   const [authOpen, setAuthOpen] = useState(false);
 
-  // Multi-format intake state
-  const [samples, setSamples] = useState<SampleRFPSummary[]>([FALLBACK_SAMPLE]);
-  const [activeSampleId, setActiveSampleId] = useState<string>(FALLBACK_SAMPLE.sample_id);
-  const [rfpText, setRfpText] = useState<string>(FALLBACK_SAMPLE.content);
-  const [uploadedFiles, setUploadedFiles] = useState<File[]>([]);
-  const [ingestedSources, setIngestedSources] = useState<IngestedSourceSummary[]>([]);
-  const [discountPct, setDiscountPct] = useState<number>(5);
+  // Persistent Per-Project History
+  const [projects, setProjects] = useState<ProjectRecord[]>([]);
+  const [activeProjectId, setActiveProjectId] = useState<string | null>(null);
+  const [newProjectModal, setNewProjectModal] = useState(false);
+  const [newTitle, setNewTitle] = useState("");
+  const [newType, setNewType] = useState<"kak" | "tor" | "email_thread" | "rfp">("kak");
+  const [newLang, setNewLang] = useState<OutputLanguage>("id");
+  const [newCurrency, setNewCurrency] = useState<CurrencyCode>("IDR");
 
-  // Blueprint output state
-  const [blueprint, setBlueprint] = useState<SolutionBlueprintResponse | null>(null);
-  const [dossierTab, setDossierTab] = useState<DossierTab>("overview");
-  const [loading, setLoading] = useState(false);
-  const [exportingFmt, setExportingFmt] = useState<string | null>(null);
+  // Active Project Working State
+  const [briefText, setBriefText] = useState("");
+  const [pendingFiles, setPendingFiles] = useState<File[]>([]);
+  const [mode, setMode] = useState<"demo" | "live">("demo");
+  const [outputLanguage, setOutputLanguage] = useState<OutputLanguage>("id");
+  const [currency, setCurrency] = useState<CurrencyCode>("IDR");
+  const [dossierTab, setDossierTab] = useState<DossierTab>("brief");
+
+  const [running, setRunning] = useState(false);
+  const [exporting, setExporting] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [backendOnline, setBackendOnline] = useState<boolean | null>(null);
+  const [cloudSyncNote, setCloudSyncNote] = useState<string | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const activeProject = projects.find((p) => p.id === activeProjectId) || null;
 
-  // Theme initialization
+  // Theme init
   useEffect(() => {
     const saved = window.localStorage.getItem("studio-theme");
-    const prefersDark =
+    const dark =
       saved === "dark" ||
       (!saved && window.matchMedia("(prefers-color-scheme: dark)").matches);
-    setIsDark(prefersDark);
-    document.documentElement.classList.toggle("dark", prefersDark);
+    setIsDark(dark);
+    document.documentElement.classList.toggle("dark", dark);
   }, []);
 
   const toggleTheme = () => {
@@ -119,102 +102,202 @@ export default function SolutionStudioApp() {
     });
   };
 
-  // Load samples & existing Supabase session
+  // Restore Supabase Auth session on load
   useEffect(() => {
-    let active = true;
-    fetchSampleRFPs()
-      .then((list) => {
-        if (!active) return;
-        setBackendOnline(true);
-        if (list.length > 0) {
-          setSamples(list);
-          setActiveSampleId(list[0].sample_id);
-          setRfpText(list[0].content);
-        }
-      })
-      .catch(() => {
-        if (active) setBackendOnline(false);
-      });
-
     const sb = getSupabaseClient();
-    if (sb) {
-      sb.auth.getSession().then(({ data }) => {
-        if (active && data.session?.user) {
-          setSession({
-            userId: data.session.user.id,
-            email: data.session.user.email || "architect@enterprise.id",
-            accessToken: data.session.access_token,
-            authType: "supabase",
-          });
-        }
-      });
-    }
-    return () => {
-      active = false;
-    };
+    if (!sb) return;
+    sb.auth.getSession().then(({ data }) => {
+      if (data.session?.user) {
+        setSession({
+          userId: data.session.user.id,
+          email: data.session.user.email || "architect@enterprise.id",
+          accessToken: data.session.access_token,
+          authType: "supabase",
+        });
+      }
+    });
   }, []);
+
+  // Load projects whenever auth session changes
+  const refreshProjects = useCallback(
+    async (selectId?: string) => {
+      try {
+        const list = await listProjects(session);
+        setProjects(list);
+        const target =
+          (selectId && list.find((p) => p.id === selectId)) ||
+          list.find((p) => p.id === activeProjectId) ||
+          list[0] ||
+          null;
+        if (target) {
+          setActiveProjectId(target.id);
+          setBriefText(target.brief_text);
+          setOutputLanguage(target.output_language);
+          setCurrency(target.currency);
+        } else {
+          setActiveProjectId(null);
+          setBriefText("");
+        }
+      } catch {
+        // backend offline
+      }
+    },
+    [session, activeProjectId]
+  );
+
+  useEffect(() => {
+    void refreshProjects();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [session]);
+
+  const selectProject = (proj: ProjectRecord) => {
+    setView("workspace");
+    setActiveProjectId(proj.id);
+    setBriefText(proj.brief_text);
+    setOutputLanguage(proj.output_language);
+    setCurrency(proj.currency);
+    setPendingFiles([]);
+    setError(null);
+    setDossierTab("brief");
+  };
+
+  const handleCreateProject = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newTitle.trim()) return;
+    setError(null);
+    try {
+      const created = await createProject(
+        {
+          title: newTitle.trim(),
+          input_type: newType,
+          output_language: newLang,
+          currency: newCurrency,
+        },
+        session
+      );
+      if (session?.authType === "supabase") {
+        void syncProjectToSupabase(session.userId, created);
+      }
+      setNewTitle("");
+      setNewProjectModal(false);
+      setView("workspace");
+      await refreshProjects(created.id);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to create project");
+    }
+  };
+
+  const handleDeleteProject = async (e: React.MouseEvent, pid: string) => {
+    e.stopPropagation();
+    await deleteProject(pid, session);
+    await refreshProjects();
+  };
 
   const handleFilePick = (e: React.ChangeEvent<HTMLInputElement>) => {
     const picked = Array.from(e.target.files || []);
-    if (picked.length > 0) {
-      setUploadedFiles((prev) => [...prev, ...picked]);
-    }
+    if (picked.length > 0) setPendingFiles((prev) => [...prev, ...picked]);
     e.target.value = "";
   };
 
-  const removeFile = (idx: number) => {
-    setUploadedFiles((prev) => prev.filter((_, i) => i !== idx));
-  };
-
-  const handleSynthesize = async () => {
+  const handleRunAnalysis = async () => {
     if (mode === "live" && !session) {
       setAuthOpen(true);
       return;
     }
-    setLoading(true);
+    setRunning(true);
     setError(null);
-    try {
-      let textToAnalyze = rfpText;
-      let sourcesMeta: IngestedSourceSummary[] = [];
+    setCloudSyncNote(null);
 
-      // Run Multi-Format Document Ingestion whenever files are attached
-      if (uploadedFiles.length > 0) {
-        const ingested = await ingestDocuments(rfpText, uploadedFiles);
-        textToAnalyze = ingested.sanitized_text;
-        sourcesMeta = ingested.sources;
-        setIngestedSources(ingested.sources);
-      } else {
-        setIngestedSources([]);
+    try {
+      // Ensure we always have an active project thread
+      let targetProj = activeProject;
+      if (!targetProj) {
+        targetProj = await createProject(
+          {
+            title: "Untitled Enterprise Scoping",
+            input_type: "kak",
+            output_language: outputLanguage,
+            currency,
+            brief_text: briefText,
+          },
+          session
+        );
       }
 
-      const result = await analyzeRFP(
+      let combinedText = briefText;
+      let mergedSources = targetProj.sources || [];
+
+      if (pendingFiles.length > 0) {
+        const ingested = await ingestDocuments(briefText, pendingFiles);
+        combinedText = ingested.sanitized_text;
+        mergedSources = [...mergedSources, ...ingested.sources];
+        setBriefText(combinedText);
+        setPendingFiles([]);
+      }
+
+      const bp = await analyzeRFP(
         {
-          rfp_text: textToAnalyze,
-          input_sources: sourcesMeta,
+          rfp_text: combinedText,
+          input_sources: mergedSources,
           output_language: outputLanguage,
           currency,
           mode,
           top_k: 4,
-          discount_pct: discountPct,
+          discount_pct: 5,
         },
         session
       );
-      setBlueprint(result);
-      setBackendOnline(true);
-      setDossierTab("overview");
+
+      const saved = await updateProject(
+        targetProj.id,
+        {
+          output_language: outputLanguage,
+          currency,
+          brief_text: combinedText,
+          sources: mergedSources,
+          blueprint: bp,
+          client_label: bp.client_label,
+        },
+        session
+      );
+
+      if (session?.authType === "supabase") {
+        const sync = await syncProjectToSupabase(session.userId, saved);
+        setCloudSyncNote(
+          sync.synced
+            ? "Synced to Supabase RLS"
+            : "Saved locally (run docs/supabase_schema.sql in Supabase SQL Editor for cloud sync)"
+        );
+      }
+
+      setProjects((prev) => {
+        const exists = prev.some((p) => p.id === saved.id);
+        return exists ? prev.map((p) => (p.id === saved.id ? saved : p)) : [saved, ...prev];
+      });
+      setActiveProjectId(saved.id);
+      setDossierTab("brief");
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Synthesis failed");
+      setError(err instanceof Error ? err.message : "Analysis failed");
     } finally {
-      setLoading(false);
+      setRunning(false);
     }
   };
 
-  const handleDownload = async (format: "pptx" | "pdf" | "xlsx" | "markdown") => {
-    if (!blueprint) return;
-    setExportingFmt(format);
-    setError(null);
+  const handleTcoUpdated = async (updatedTco: TCOBreakdown) => {
+    if (!activeProject || !activeProject.blueprint) return;
+    const nextBp = { ...activeProject.blueprint, tco_financials: updatedTco };
+    const saved = await updateProject(activeProject.id, { blueprint: nextBp }, session);
+    setProjects((prev) => prev.map((p) => (p.id === saved.id ? saved : p)));
+    if (session?.authType === "supabase") {
+      void syncProjectToSupabase(session.userId, saved);
+    }
+  };
+
+  const handleExport = async (fmt: "pptx" | "pdf" | "xlsx" | "markdown") => {
+    if (!activeProject?.blueprint) return;
+    setExporting(fmt);
     try {
-      const { blob, filename } = await exportDeliverable(blueprint, format);
+      const { blob, filename } = await exportDeliverable(activeProject.blueprint, fmt);
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
@@ -222,9 +305,9 @@ export default function SolutionStudioApp() {
       a.click();
       URL.revokeObjectURL(url);
     } catch (err) {
-      setError(err instanceof Error ? err.message : `Export ${format} failed`);
+      setError(err instanceof Error ? err.message : `Export ${fmt} failed`);
     } finally {
-      setExportingFmt(null);
+      setExporting(null);
     }
   };
 
@@ -235,790 +318,859 @@ export default function SolutionStudioApp() {
     setMode("demo");
   };
 
-  const handleTcoUpdated = (updated: TCOBreakdown) => {
-    setBlueprint((prev) => (prev ? { ...prev, tco_financials: updated } : prev));
-  };
-
-  const sampleChipLabel = (s: SampleRFPSummary) => {
-    if (s.input_type === "kak") return "KAK Bank (Rp 12M)";
-    if (s.input_type === "tor") return "TOR Tambang 5G (Rp 18M)";
-    if (s.input_type === "email_thread") return "Email Thread Ritel (Rp 14M)";
-    return s.title.slice(0, 26);
-  };
+  const bp = activeProject?.blueprint || null;
 
   return (
-    <div className="min-h-screen flex bg-[#FAF9F6] dark:bg-[#0B0D10] text-[#111315] dark:text-[#F4F4F6]">
-      {/* Slim Linear-Inspired Workspace Rail (Distinct Teal-Obsidian DNA) */}
-      <aside className="w-60 shrink-0 hidden md:flex flex-col border-r border-stone-200 dark:border-zinc-800/90 bg-white dark:bg-[#0F1218]">
-        <div className="px-4 py-4 border-b border-stone-200/80 dark:border-zinc-800/80 flex items-center gap-2.5">
-          <div className="h-8 w-8 rounded-lg bg-teal-600 text-white flex items-center justify-center shadow-xs">
-            <Layers className="h-4 w-4" />
-          </div>
-          <div className="min-w-0">
-            <div className="text-xs font-bold tracking-tight truncate">
+    <div className="h-screen w-screen overflow-hidden flex bg-[#FAF9F6] dark:bg-[#090B0E] text-[#111315] dark:text-[#F2F3F5]">
+      {/* ===================================================================== */}
+      {/* PANE 1: LINEAR-STYLE FIXED LEFT RAIL (Project History + Platform)     */}
+      {/* ===================================================================== */}
+      <aside className="w-[248px] shrink-0 hidden md:flex flex-col border-r border-[#E6E4DE] dark:border-[#1D222B] bg-[#F5F4F0] dark:bg-[#0B0D12]">
+        {/* Brand + New Project CTA */}
+        <div className="h-12 px-3.5 border-b border-[#E6E4DE] dark:border-[#1D222B] flex items-center justify-between">
+          <div className="flex items-center gap-2 min-w-0">
+            <div className="h-6 w-6 rounded-md bg-teal-600 text-white flex items-center justify-center shrink-0">
+              <Layers className="h-3.5 w-3.5" />
+            </div>
+            <span className="text-xs font-semibold tracking-tight truncate">
               Solution Studio
-            </div>
-            <div className="text-[10px] text-stone-500 dark:text-zinc-400 truncate">
-              Enterprise RFP Architect v2.2
-            </div>
+            </span>
           </div>
-        </div>
-
-        <nav className="flex-1 p-2.5 space-y-1">
-          <div className="px-2.5 py-1.5 text-[10px] font-semibold uppercase tracking-wider text-stone-400 dark:text-zinc-500">
-            Workspace
-          </div>
-          {(
-            [
-              ["workspace", "Solution Studio", Cpu],
-              ["knowledge", "Knowledge Base (RAG)", Database],
-              ["settings", "BYOK & Security Vault", KeyRound],
-            ] as const
-          ).map(([id, label, Icon]) => (
-            <button
-              key={id}
-              type="button"
-              onClick={() => setView(id)}
-              className={`w-full flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-xs font-medium transition ${
-                view === id
-                  ? "bg-teal-50 dark:bg-teal-950/50 text-teal-800 dark:text-teal-300 border border-teal-200/70 dark:border-teal-800/60"
-                  : "text-stone-600 dark:text-zinc-400 hover:bg-stone-100/80 dark:hover:bg-zinc-800/50"
-              }`}
-            >
-              <Icon className="h-4 w-4 shrink-0" />
-              <span className="truncate">{label}</span>
-            </button>
-          ))}
-        </nav>
-
-        {/* Bottom Identity & Theme Controls */}
-        <div className="p-3 border-t border-stone-200/80 dark:border-zinc-800/80 space-y-2.5">
           <button
             type="button"
-            onClick={toggleTheme}
-            className="w-full flex items-center justify-between rounded-lg border border-stone-200 dark:border-zinc-800 px-3 py-1.5 text-xs text-stone-600 dark:text-zinc-300 hover:bg-stone-50 dark:hover:bg-zinc-800/60 transition"
+            onClick={() => setNewProjectModal(true)}
+            title="New KAK / TOR Project"
+            className="inline-flex items-center gap-1 rounded-md border border-[#E6E4DE] dark:border-[#1D222B] bg-white dark:bg-[#12161E] px-2 py-1 text-[11px] font-medium hover:border-teal-600 transition"
           >
-            <span>{isDark ? "Dark Obsidian" : "Warm Paper"}</span>
-            {isDark ? (
-              <Moon className="h-3.5 w-3.5 text-teal-400" />
-            ) : (
-              <Sun className="h-3.5 w-3.5 text-amber-500" />
-            )}
+            <Plus className="h-3 w-3" /> New
           </button>
+        </div>
 
-          {session ? (
-            <div className="rounded-lg border border-stone-200 dark:border-zinc-800 p-2.5 space-y-1.5">
-              <div className="text-[10px] uppercase tracking-wider font-semibold text-teal-700 dark:text-teal-400">
-                Authenticated Workspace
-              </div>
-              <div className="text-xs font-mono truncate">{session.email}</div>
-              <button
-                type="button"
-                onClick={handleSignOut}
-                className="inline-flex items-center gap-1 text-[11px] text-stone-500 hover:text-rose-600 dark:text-zinc-400"
+        {/* Scrollable Project Thread History */}
+        <div className="flex-1 overflow-y-auto px-2 py-3 space-y-0.5">
+          <div className="px-2 pb-1.5 text-[10px] font-semibold uppercase tracking-wider text-[#5C6270] dark:text-[#8C95A6] flex items-center justify-between">
+            <span>Projects ({projects.length})</span>
+            <span className="font-mono text-[9px]">{session ? "RLS" : "DEMO"}</span>
+          </div>
+
+          {projects.map((p) => {
+            const selected = view === "workspace" && p.id === activeProjectId;
+            return (
+              <div
+                key={p.id}
+                onClick={() => selectProject(p)}
+                role="button"
+                tabIndex={0}
+                onKeyDown={(e) => e.key === "Enter" && selectProject(p)}
+                className={`group flex items-start justify-between gap-2 rounded-md px-2.5 py-2 cursor-pointer transition ${
+                  selected
+                    ? "bg-white dark:bg-[#141923] shadow-[0_1px_2px_rgba(0,0,0,0.04)] border border-[#E6E4DE] dark:border-[#242B38]"
+                    : "border border-transparent hover:bg-black/[0.03] dark:hover:bg-white/[0.03]"
+                }`}
               >
-                <LogOut className="h-3 w-3" /> Sign Out
-              </button>
-            </div>
-          ) : (
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-1.5">
+                    <span
+                      className={`h-1.5 w-1.5 rounded-full shrink-0 ${
+                        p.blueprint ? "bg-teal-600 dark:bg-teal-400" : "bg-stone-300 dark:bg-zinc-600"
+                      }`}
+                    />
+                    <span className="text-xs font-medium truncate">{p.title}</span>
+                  </div>
+                  <div className="mt-0.5 pl-3 flex items-center gap-1.5 text-[10px] font-mono text-[#5C6270] dark:text-[#8C95A6]">
+                    <span className="uppercase">{p.input_type.replace("_thread", "")}</span>
+                    <span>·</span>
+                    <span>
+                      {p.net_tco ? formatMoney(p.net_tco, p.currency, true) : "Draft"}
+                    </span>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={(e) => void handleDeleteProject(e, p.id)}
+                  className="opacity-0 group-hover:opacity-100 p-0.5 text-[#5C6270] hover:text-rose-600 dark:hover:text-rose-400 transition"
+                  aria-label="Delete project"
+                >
+                  <Trash2 className="h-3 w-3" />
+                </button>
+              </div>
+            );
+          })}
+
+          {projects.length === 0 && (
             <button
               type="button"
-              onClick={() => setAuthOpen(true)}
-              className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg bg-stone-900 dark:bg-zinc-800 px-3 py-2 text-xs font-semibold text-white hover:opacity-90 transition"
+              onClick={() => setNewProjectModal(true)}
+              className="w-full rounded-md border border-dashed border-[#D6D3CB] dark:border-[#242B38] p-3 text-center text-xs text-[#5C6270] dark:text-[#8C95A6] hover:border-teal-600"
             >
-              <LogIn className="h-3.5 w-3.5 text-teal-400" />
-              Sign In (Live + BYOK)
+              + Create first KAK / TOR project
             </button>
+          )}
+        </div>
+
+        {/* Platform Navigation & Theme/Auth Footer */}
+        <div className="border-t border-[#E6E4DE] dark:border-[#1D222B] p-2 space-y-0.5">
+          <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-[#5C6270] dark:text-[#8C95A6]">
+            Platform
+          </div>
+          <button
+            type="button"
+            onClick={() => setView("knowledge")}
+            className={`w-full flex items-center gap-2 rounded-md px-2.5 py-1.5 text-xs font-medium transition ${
+              view === "knowledge"
+                ? "bg-white dark:bg-[#141923] text-teal-700 dark:text-teal-400 border border-[#E6E4DE] dark:border-[#242B38]"
+                : "text-[#5C6270] dark:text-[#8C95A6] hover:bg-black/[0.03] dark:hover:bg-white/[0.03]"
+            }`}
+          >
+            <Database className="h-3.5 w-3.5" />
+            Knowledge Base (RAG)
+          </button>
+          <button
+            type="button"
+            onClick={() => setView("settings")}
+            className={`w-full flex items-center gap-2 rounded-md px-2.5 py-1.5 text-xs font-medium transition ${
+              view === "settings"
+                ? "bg-white dark:bg-[#141923] text-teal-700 dark:text-teal-400 border border-[#E6E4DE] dark:border-[#242B38]"
+                : "text-[#5C6270] dark:text-[#8C95A6] hover:bg-black/[0.03] dark:hover:bg-white/[0.03]"
+            }`}
+          >
+            <KeyRound className="h-3.5 w-3.5" />
+            BYOK Vault
+          </button>
+        </div>
+
+        <div className="border-t border-[#E6E4DE] dark:border-[#1D222B] p-2.5 flex items-center justify-between gap-2">
+          {session ? (
+            <div className="flex items-center justify-between w-full gap-2 min-w-0">
+              <div className="min-w-0">
+                <div className="text-[11px] font-medium truncate">{session.email}</div>
+                <div className="text-[9px] font-mono text-teal-700 dark:text-teal-400 uppercase">
+                  {session.authType === "supabase" ? "Supabase Auth" : "Local Auth"}
+                </div>
+              </div>
+              <div className="flex items-center gap-1 shrink-0">
+                <button
+                  type="button"
+                  onClick={toggleTheme}
+                  className="p-1.5 rounded-md hover:bg-black/[0.04] dark:hover:bg-white/[0.05]"
+                  title="Toggle Light / Dark Mode"
+                >
+                  {isDark ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
+                </button>
+                <button
+                  type="button"
+                  onClick={handleSignOut}
+                  className="p-1.5 rounded-md hover:bg-black/[0.04] dark:hover:bg-white/[0.05] text-[#5C6270] hover:text-rose-600"
+                  title="Sign out"
+                >
+                  <LogOut className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div className="flex items-center justify-between w-full gap-2">
+              <button
+                type="button"
+                onClick={() => setAuthOpen(true)}
+                className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-md bg-stone-900 dark:bg-zinc-800 px-2.5 py-1.5 text-xs font-medium text-white hover:opacity-90 transition"
+              >
+                <LogIn className="h-3.5 w-3.5 text-teal-400" />
+                Sign In
+              </button>
+              <button
+                type="button"
+                onClick={toggleTheme}
+                className="p-1.5 rounded-md border border-[#E6E4DE] dark:border-[#1D222B] hover:bg-black/[0.04] dark:hover:bg-white/[0.05]"
+                title="Toggle Light / Dark Mode"
+              >
+                {isDark ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
+              </button>
+            </div>
           )}
         </div>
       </aside>
 
-      {/* Main Content Shell */}
-      <div className="flex-1 flex flex-col min-w-0">
-        {/* Top Contextual Command Bar */}
-        <header className="sticky top-0 z-30 border-b border-stone-200 dark:border-zinc-800/90 bg-white/90 dark:bg-[#0F1218]/90 backdrop-blur-md">
-          <div className="px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3">
-            {/* Mobile view switcher + Breadcrumb */}
-            <div className="flex items-center gap-3">
-              <span className="text-sm font-semibold tracking-tight">
-                {view === "workspace"
-                  ? "Solution Studio"
-                  : view === "knowledge"
-                  ? "Knowledge Base (RAG)"
-                  : "BYOK & Security Vault"}
-              </span>
-              <span className="hidden sm:inline-flex items-center gap-1 rounded-full border border-teal-200 dark:border-teal-800 bg-teal-50 dark:bg-teal-950/50 px-2.5 py-0.5 text-[11px] font-medium text-teal-800 dark:text-teal-300">
-                <Sparkles className="h-3 w-3" />
-                {mode === "demo" ? "Demo Sandbox" : "Live LLM Mode"}
-              </span>
-            </div>
+      {/* ===================================================================== */}
+      {/* MAIN REGION (Workspace Split-Screen | Dify RAG | Stripe BYOK Vault)   */}
+      {/* ===================================================================== */}
+      <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
+        {view === "knowledge" && (
+          <KnowledgeBasePanel session={session} onOpenAuth={() => setAuthOpen(true)} />
+        )}
 
-            {/* Output Language + Currency + Theme (mobile) + Multi-Export */}
-            <div className="flex items-center gap-2 flex-wrap">
-              {/* Output Language Toggle */}
-              <div className="inline-flex rounded-lg border border-stone-200 dark:border-zinc-800 p-0.5 bg-stone-50 dark:bg-zinc-900 text-[11px]">
-                <button
-                  type="button"
-                  onClick={() => setOutputLanguage("id")}
-                  className={`px-2 py-1 rounded-md font-semibold transition ${
-                    outputLanguage === "id"
-                      ? "bg-white dark:bg-zinc-800 text-teal-700 dark:text-teal-300 shadow-2xs"
-                      : "text-stone-500 dark:text-zinc-400"
-                  }`}
-                >
-                  Output: ID
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setOutputLanguage("en")}
-                  className={`px-2 py-1 rounded-md font-semibold transition ${
-                    outputLanguage === "en"
-                      ? "bg-white dark:bg-zinc-800 text-teal-700 dark:text-teal-300 shadow-2xs"
-                      : "text-stone-500 dark:text-zinc-400"
-                  }`}
-                >
-                  EN
-                </button>
-              </div>
+        {view === "settings" && (
+          <SecurityVaultPanel session={session} onOpenAuth={() => setAuthOpen(true)} />
+        )}
 
-              {/* Currency Toggle */}
-              <div className="inline-flex rounded-lg border border-stone-200 dark:border-zinc-800 p-0.5 bg-stone-50 dark:bg-zinc-900 text-[11px]">
-                <button
-                  type="button"
-                  onClick={() => setCurrency("IDR")}
-                  className={`px-2 py-1 rounded-md font-semibold transition ${
-                    currency === "IDR"
-                      ? "bg-white dark:bg-zinc-800 text-teal-700 dark:text-teal-300 shadow-2xs"
-                      : "text-stone-500 dark:text-zinc-400"
-                  }`}
-                >
-                  IDR (Rp)
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setCurrency("USD")}
-                  className={`px-2 py-1 rounded-md font-semibold transition ${
-                    currency === "USD"
-                      ? "bg-white dark:bg-zinc-800 text-teal-700 dark:text-teal-300 shadow-2xs"
-                      : "text-stone-500 dark:text-zinc-400"
-                  }`}
-                >
-                  USD ($)
-                </button>
-              </div>
-
-              <button
-                type="button"
-                onClick={toggleTheme}
-                className="md:hidden p-1.5 rounded-lg border border-stone-200 dark:border-zinc-800"
-                aria-label="Toggle theme"
-              >
-                {isDark ? <Moon className="h-4 w-4" /> : <Sun className="h-4 w-4" />}
-              </button>
-
-              {/* Multi-Format Export Strip */}
-              {blueprint && view === "workspace" && (
-                <div className="flex items-center gap-1.5 pl-2 border-l border-stone-200 dark:border-zinc-800">
+        {view === "workspace" && (
+          <div className="flex-1 flex overflow-hidden">
+            {/* =============================================================== */}
+            {/* PANE 2: NOTEBOOKLM / HEBBIA SOURCES & SCOPING PANE (Collapsible)*/}
+            {/* =============================================================== */}
+            {sourcesOpen && (
+              <section className="w-full md:w-[356px] shrink-0 flex flex-col border-r border-[#E6E4DE] dark:border-[#1D222B] bg-[#FAF9F6] dark:bg-[#0B0D12] overflow-hidden">
+                <div className="h-12 shrink-0 px-4 border-b border-[#E6E4DE] dark:border-[#1D222B] flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="text-xs font-semibold truncate">
+                      {activeProject?.title || "New Scoping Project"}
+                    </div>
+                  </div>
                   <button
                     type="button"
-                    onClick={() => void handleDownload("pptx")}
-                    disabled={exportingFmt !== null}
-                    className="inline-flex items-center gap-1 rounded-lg bg-teal-600 px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-teal-700 disabled:opacity-50 transition"
+                    onClick={() => setSourcesOpen(false)}
+                    className="p-1 text-[#5C6270] hover:text-[#111315] dark:text-[#8C95A6] dark:hover:text-white"
+                    title="Hide Sources Pane (Full Screen Dossier)"
                   >
-                    <Presentation className="h-3.5 w-3.5" />
-                    {exportingFmt === "pptx" ? "..." : "PPTX Deck"}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => void handleDownload("pdf")}
-                    disabled={exportingFmt !== null}
-                    className="inline-flex items-center gap-1 rounded-lg border border-stone-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-2.5 py-1.5 text-[11px] font-semibold hover:bg-stone-50 dark:hover:bg-zinc-800 disabled:opacity-50 transition"
-                  >
-                    <FileText className="h-3.5 w-3.5 text-rose-600 dark:text-rose-400" />
-                    {exportingFmt === "pdf" ? "..." : "PDF"}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => void handleDownload("xlsx")}
-                    disabled={exportingFmt !== null}
-                    className="inline-flex items-center gap-1 rounded-lg border border-stone-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-2.5 py-1.5 text-[11px] font-semibold hover:bg-stone-50 dark:hover:bg-zinc-800 disabled:opacity-50 transition"
-                  >
-                    <FileSpreadsheet className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
-                    {exportingFmt === "xlsx" ? "..." : "Excel"}
+                    <PanelLeftClose className="h-4 w-4" />
                   </button>
                 </div>
-              )}
-            </div>
-          </div>
 
-          {/* Mobile Tab Bar */}
-          <div className="flex md:hidden border-t border-stone-200 dark:border-zinc-800 px-3 py-1.5 gap-2 text-xs">
-            {(
-              [
-                ["workspace", "Studio"],
-                ["knowledge", "RAG Studio"],
-                ["settings", "BYOK Vault"],
-              ] as const
-            ).map(([id, lbl]) => (
-              <button
-                key={id}
-                type="button"
-                onClick={() => setView(id)}
-                className={`px-2.5 py-1 rounded-md font-medium ${
-                  view === id
-                    ? "bg-teal-600 text-white"
-                    : "text-stone-600 dark:text-zinc-400"
-                }`}
-              >
-                {lbl}
-              </button>
-            ))}
-          </div>
-        </header>
-
-        {/* Scrollable Workspace Content */}
-        <main className="flex-1 px-4 sm:px-6 lg:px-8 py-6 max-w-6xl w-full mx-auto space-y-6">
-          {backendOnline === false && (
-            <div className="rounded-xl border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/30 px-4 py-3 text-xs text-amber-900 dark:text-amber-200 flex items-center gap-2">
-              <AlertCircle className="h-4 w-4 shrink-0" />
-              <span>
-                Backend API offline at <code className="font-mono">{getApiBaseUrl()}</code>. Start FastAPI with{" "}
-                <code className="font-mono">uvicorn app.main:app --port 8000</code>.
-              </span>
-            </div>
-          )}
-
-          {view === "knowledge" && (
-            <KnowledgeBasePanel
-              session={session}
-              onOpenAuth={() => setAuthOpen(true)}
-            />
-          )}
-
-          {view === "settings" && (
-            <SecurityVaultPanel
-              session={session}
-              onOpenAuth={() => setAuthOpen(true)}
-            />
-          )}
-
-          {view === "workspace" && (
-            <>
-              {/* Multi-Format Document & Brief Intake Card */}
-              <section className="rounded-2xl border border-stone-200 dark:border-zinc-800 bg-white dark:bg-[#12151B] overflow-hidden">
-                <div className="px-5 py-3 border-b border-stone-200/80 dark:border-zinc-800 bg-stone-50/70 dark:bg-[#161A22] flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <BookOpen className="h-4 w-4 text-teal-600 dark:text-teal-400" />
-                    <span className="text-xs font-semibold uppercase tracking-wider text-stone-700 dark:text-zinc-300">
-                      Multi-Source Intake (PDF · DOCX · KAK/TOR · Email Thread)
+                {/* Attached Sources List + Upload */}
+                <div className="px-4 py-3 border-b border-[#E6E4DE] dark:border-[#1D222B] space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[10px] font-semibold uppercase tracking-wider text-[#5C6270] dark:text-[#8C95A6]">
+                      Sources ({(activeProject?.sources.length || 0) + pendingFiles.length})
                     </span>
-                  </div>
-                  <div className="flex items-center gap-1.5 flex-wrap">
-                    {samples.slice(0, 3).map((s) => (
-                      <button
-                        key={s.sample_id}
-                        type="button"
-                        onClick={() => {
-                          setActiveSampleId(s.sample_id);
-                          setRfpText(s.content);
-                          setUploadedFiles([]);
-                          setOutputLanguage(s.language);
-                          setCurrency(s.language === "id" ? "IDR" : "USD");
-                        }}
-                        className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[11px] font-medium border transition ${
-                          activeSampleId === s.sample_id
-                            ? "border-teal-600 bg-teal-50 dark:bg-teal-950/50 text-teal-800 dark:text-teal-300"
-                            : "border-stone-200 dark:border-zinc-700 hover:bg-stone-100/70 dark:hover:bg-zinc-800"
-                        }`}
-                      >
-                        {s.input_type === "email_thread" && (
-                          <Mail className="h-3 w-3" />
-                        )}
-                        {sampleChipLabel(s)}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                <div className="p-5 grid grid-cols-1 lg:grid-cols-12 gap-5">
-                  <div className="lg:col-span-8 space-y-3">
-                    <textarea
-                      rows={8}
-                      value={rfpText}
-                      onChange={(e) => setRfpText(e.target.value)}
-                      placeholder="Tempelkan KAK, TOR, thread email klien, catatan meeting, atau ringkasan kebutuhan..."
-                      className="w-full rounded-xl border border-stone-200 dark:border-zinc-800 bg-stone-50/50 dark:bg-[#0D1015] p-3.5 text-xs font-mono leading-relaxed focus:outline-none focus:ring-1 focus:ring-teal-600"
+                    <input
+                      ref={fileInputRef}
+                      type="file"
+                      multiple
+                      accept=".pdf,.docx,.txt,.md,.eml"
+                      onChange={handleFilePick}
+                      className="hidden"
                     />
+                    <button
+                      type="button"
+                      onClick={() => fileInputRef.current?.click()}
+                      className="inline-flex items-center gap-1 text-[11px] font-medium text-teal-700 dark:text-teal-400 hover:underline"
+                    >
+                      <FileUp className="h-3 w-3" /> + Add PDF / DOCX
+                    </button>
+                  </div>
 
-                    {/* Multi-file Drop/Attach Strip */}
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <input
-                          ref={fileInputRef}
-                          type="file"
-                          multiple
-                          accept=".pdf,.docx,.txt,.md,.eml"
-                          onChange={handleFilePick}
-                          className="hidden"
-                        />
+                  <div className="space-y-1 max-h-28 overflow-y-auto">
+                    {activeProject?.sources.map((src, i) => (
+                      <div
+                        key={`${src.filename}-${i}`}
+                        className="flex items-center justify-between text-[11px] px-2 py-1 rounded bg-white dark:bg-[#12161E] border border-[#E6E4DE] dark:border-[#1D222B]"
+                      >
+                        <span className="truncate font-medium">{src.filename}</span>
+                        <span className="font-mono text-[10px] text-[#5C6270] dark:text-[#8C95A6] shrink-0 ml-2">
+                          {src.page_count}p
+                        </span>
+                      </div>
+                    ))}
+                    {pendingFiles.map((f, i) => (
+                      <div
+                        key={`${f.name}-${i}`}
+                        className="flex items-center justify-between text-[11px] px-2 py-1 rounded bg-teal-50 dark:bg-teal-950/40 border border-teal-200 dark:border-teal-800 text-teal-800 dark:text-teal-300"
+                      >
+                        <span className="truncate font-medium">{f.name} (new)</span>
                         <button
                           type="button"
-                          onClick={() => fileInputRef.current?.click()}
-                          className="inline-flex items-center gap-1.5 rounded-lg border border-dashed border-stone-300 dark:border-zinc-700 px-3 py-1.5 text-xs font-medium hover:border-teal-600 dark:hover:border-teal-500 transition"
+                          onClick={() => setPendingFiles((p) => p.filter((_, idx) => idx !== i))}
                         >
-                          <FileUp className="h-3.5 w-3.5 text-teal-600 dark:text-teal-400" />
-                          Attach PDF / DOCX / KAK / TOR
+                          <X className="h-3 w-3" />
                         </button>
-                        {uploadedFiles.map((f, idx) => (
-                          <span
-                            key={`${f.name}-${idx}`}
-                            className="inline-flex items-center gap-1.5 rounded-md bg-teal-50 dark:bg-teal-950/50 border border-teal-200 dark:border-teal-800 px-2 py-1 text-[11px] font-medium text-teal-800 dark:text-teal-300"
-                          >
-                            {f.name}
-                            <button
-                              type="button"
-                              onClick={() => removeFile(idx)}
-                              aria-label="Remove file"
-                            >
-                              <X className="h-3 w-3" />
-                            </button>
-                          </span>
-                        ))}
                       </div>
-                      <span className="text-[11px] text-stone-500 dark:text-zinc-400 inline-flex items-center gap-1">
-                        <ShieldCheck className="h-3.5 w-3.5 text-teal-600 dark:text-teal-400" />
-                        Auto PII Redaction (Email, HP, IP, NPWP)
-                      </span>
-                    </div>
-                  </div>
-
-                  {/* Execution Mode & Action Rail */}
-                  <div className="lg:col-span-4 rounded-xl border border-stone-200/80 dark:border-zinc-800 bg-stone-50/50 dark:bg-[#0E1117] p-4 flex flex-col justify-between space-y-4">
-                    <div className="space-y-3.5">
-                      <div>
-                        <label className="block text-[11px] font-semibold uppercase tracking-wider text-stone-500 dark:text-zinc-400 mb-1.5">
-                          Execution Mode
-                        </label>
-                        <div className="grid grid-cols-2 gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => setMode("demo")}
-                            className={`rounded-lg py-2 text-xs font-semibold border transition ${
-                              mode === "demo"
-                                ? "bg-teal-600 text-white border-teal-600"
-                                : "bg-white dark:bg-zinc-900 border-stone-200 dark:border-zinc-700"
-                            }`}
-                          >
-                            Demo (Free)
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setMode("live");
-                              if (!session) setAuthOpen(true);
-                            }}
-                            className={`rounded-lg py-2 text-xs font-semibold border transition ${
-                              mode === "live"
-                                ? "bg-stone-900 dark:bg-teal-600 text-white border-stone-900 dark:border-teal-600"
-                                : "bg-white dark:bg-zinc-900 border-stone-200 dark:border-zinc-700"
-                            }`}
-                          >
-                            Live (BYOK)
-                          </button>
-                        </div>
-                        <p className="text-[11px] text-stone-500 dark:text-zinc-400 mt-1.5">
-                          {mode === "demo"
-                            ? "Instant deterministic demo with IDR/ID output & zero API spend."
-                            : session
-                            ? "Uses your AES-256 encrypted key from BYOK Vault + private RAG docs."
-                            : "Sign in required to unlock encrypted BYOK Vault."}
-                        </p>
-                      </div>
-
-                      <div>
-                        <div className="flex justify-between text-xs mb-1">
-                          <span className="text-stone-600 dark:text-zinc-400">
-                            Initial Discount
-                          </span>
-                          <span className="font-semibold tabular-nums">{discountPct}%</span>
-                        </div>
-                        <input
-                          type="range"
-                          min={0}
-                          max={25}
-                          value={discountPct}
-                          onChange={(e) => setDiscountPct(Number(e.target.value))}
-                          className="w-full accent-teal-600"
-                        />
-                      </div>
-                    </div>
-
-                    <button
-                      type="button"
-                      disabled={loading || (rfpText.trim().length < 20 && uploadedFiles.length === 0)}
-                      onClick={handleSynthesize}
-                      className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-teal-600 hover:bg-teal-700 px-4 py-2.5 text-xs font-semibold text-white shadow-xs disabled:opacity-50 transition"
-                    >
-                      <Cpu className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />
-                      {loading ? "Synthesizing Blueprint..." : "Generate Solution Blueprint"}
-                    </button>
+                    ))}
                   </div>
                 </div>
 
-                {error && (
-                  <div className="mx-5 mb-4 rounded-lg border border-rose-200 dark:border-rose-900 bg-rose-50 dark:bg-rose-950/30 px-3.5 py-2.5 text-xs text-rose-700 dark:text-rose-300">
-                    {error}
-                  </div>
-                )}
-              </section>
+                {/* Full-Height Monospace Brief / Email Thread Editor */}
+                <div className="flex-1 flex flex-col p-4 overflow-hidden">
+                  <label className="text-[10px] font-semibold uppercase tracking-wider text-[#5C6270] dark:text-[#8C95A6] mb-1.5">
+                    KAK / TOR / Email Thread / Notes
+                  </label>
+                  <textarea
+                    value={briefText}
+                    onChange={(e) => setBriefText(e.target.value)}
+                    placeholder="Paste KAK, TOR, messy email thread, or meeting notes..."
+                    className="flex-1 w-full resize-none rounded-md border border-[#E6E4DE] dark:border-[#1D222B] bg-white dark:bg-[#0E1116] p-3 text-xs font-mono leading-relaxed focus:outline-none focus:border-teal-600"
+                  />
+                </div>
 
-              {/* Executive Dossier Output */}
-              {blueprint && (
-                <section className="space-y-5">
-                  {/* Dossier Meta Bar */}
-                  <div className="rounded-xl border border-stone-200 dark:border-zinc-800 bg-white dark:bg-[#12151B] px-4 py-3 flex flex-wrap items-center justify-between gap-3">
-                    <div className="flex flex-wrap items-center gap-2.5">
-                      <span className="inline-flex items-center gap-1.5 rounded-lg bg-stone-900 dark:bg-zinc-800 text-white px-2.5 py-1 text-xs font-semibold">
-                        <Building2 className="h-3.5 w-3.5 text-teal-400" />
-                        {blueprint.client_label}
-                      </span>
-                      <span className="font-mono text-[11px] text-stone-500 dark:text-zinc-400">
-                        {blueprint.blueprint_id} · {blueprint.detected_input_mode}
-                      </span>
-                      <span className="inline-flex items-center gap-1 rounded-full bg-teal-50 dark:bg-teal-950/50 border border-teal-200 dark:border-teal-800 px-2.5 py-0.5 text-[11px] font-medium text-teal-800 dark:text-teal-300">
-                        <ShieldCheck className="h-3.5 w-3.5" />
-                        PII Redacted: {blueprint.pii_report.total_redactions}
-                      </span>
-                      {ingestedSources.length > 0 && (
-                        <span className="text-[11px] text-stone-500 dark:text-zinc-400">
-                          Sources: {ingestedSources.map((s) => `${s.filename} (${s.page_count}p)`).join(", ")}
-                        </span>
-                      )}
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => void handleDownload("markdown")}
-                      className="text-xs font-medium text-stone-500 hover:text-teal-700 dark:text-zinc-400 dark:hover:text-teal-300 underline"
-                    >
-                      Download .md
-                    </button>
-                  </div>
-
-                  {/* Clean Linear-Style Tab Strip */}
-                  <div className="flex items-center gap-1 border-b border-stone-200 dark:border-zinc-800 overflow-x-auto">
-                    {(
-                      [
-                        ["overview", "Overview & Topology"],
-                        [
-                          "grounding",
-                          `Grounding (${blueprint.matched_services.length} SKU · ${blueprint.kb_citations.length} KB)`,
-                        ],
-                        ["commercials", `Commercials & ROI (${blueprint.currency})`],
-                        ["risks", `Risks (${blueprint.risk_register.length}) & Discovery`],
-                      ] as const
-                    ).map(([id, label]) => (
+                {/* Sticky Bottom Controls & Run CTA */}
+                <div className="shrink-0 p-4 border-t border-[#E6E4DE] dark:border-[#1D222B] bg-white dark:bg-[#0E1116] space-y-3">
+                  <div className="flex items-center justify-between gap-2 text-[11px]">
+                    <div className="inline-flex rounded border border-[#E6E4DE] dark:border-[#1D222B] p-0.5">
                       <button
-                        key={id}
                         type="button"
-                        onClick={() => setDossierTab(id)}
-                        className={`px-4 py-2 text-xs font-semibold border-b-2 whitespace-nowrap transition ${
-                          dossierTab === id
-                            ? "border-teal-600 text-teal-700 dark:text-teal-400"
-                            : "border-transparent text-stone-500 dark:text-zinc-400 hover:text-stone-900 dark:hover:text-zinc-200"
+                        onClick={() => setMode("demo")}
+                        className={`px-2 py-0.5 rounded font-medium ${
+                          mode === "demo"
+                            ? "bg-teal-600 text-white"
+                            : "text-[#5C6270] dark:text-[#8C95A6]"
                         }`}
                       >
-                        {label}
+                        Demo
                       </button>
-                    ))}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMode("live");
+                          if (!session) setAuthOpen(true);
+                        }}
+                        className={`px-2 py-0.5 rounded font-medium ${
+                          mode === "live"
+                            ? "bg-stone-900 dark:bg-teal-600 text-white"
+                            : "text-[#5C6270] dark:text-[#8C95A6]"
+                        }`}
+                      >
+                        Live
+                      </button>
+                    </div>
+
+                    <div className="flex items-center gap-1.5">
+                      <select
+                        value={outputLanguage}
+                        onChange={(e) => setOutputLanguage(e.target.value as OutputLanguage)}
+                        className="rounded border border-[#E6E4DE] dark:border-[#1D222B] bg-transparent px-1.5 py-0.5 text-[11px] font-mono"
+                      >
+                        <option value="id">ID</option>
+                        <option value="en">EN</option>
+                      </select>
+                      <select
+                        value={currency}
+                        onChange={(e) => setCurrency(e.target.value as CurrencyCode)}
+                        className="rounded border border-[#E6E4DE] dark:border-[#1D222B] bg-transparent px-1.5 py-0.5 text-[11px] font-mono"
+                      >
+                        <option value="IDR">IDR</option>
+                        <option value="USD">USD</option>
+                      </select>
+                    </div>
                   </div>
 
-                  {/* Tab 1: Overview & Topology */}
-                  {dossierTab === "overview" && (
-                    <div className="space-y-5">
-                      {/* Snapshot KPIs */}
-                      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
-                        <div className="rounded-xl border border-stone-200 dark:border-zinc-800 bg-white dark:bg-[#12151B] p-4">
-                          <div className="text-[11px] uppercase tracking-wider text-stone-500 dark:text-zinc-400">
-                            Net 3Y TCO
-                          </div>
-                          <div className="mt-1.5 text-xl font-semibold tabular-nums">
-                            {formatMoney(blueprint.tco_financials.net_contract_tco, blueprint.currency, true)}
-                          </div>
-                        </div>
-                        <div className="rounded-xl border border-stone-200 dark:border-zinc-800 bg-white dark:bg-[#12151B] p-4">
-                          <div className="text-[11px] uppercase tracking-wider text-stone-500 dark:text-zinc-400">
-                            Client ROI
-                          </div>
-                          <div className="mt-1.5 text-xl font-semibold tabular-nums text-teal-700 dark:text-teal-400">
-                            {blueprint.tco_financials.client_roi_pct.toFixed(1)}%
-                          </div>
-                        </div>
-                        <div className="rounded-xl border border-stone-200 dark:border-zinc-800 bg-white dark:bg-[#12151B] p-4">
-                          <div className="text-[11px] uppercase tracking-wider text-stone-500 dark:text-zinc-400">
-                            Payback
-                          </div>
-                          <div className="mt-1.5 text-xl font-semibold tabular-nums">
-                            {blueprint.tco_financials.payback_months || "-"} mo
-                          </div>
-                        </div>
-                        <div className="rounded-xl border border-stone-200 dark:border-zinc-800 bg-white dark:bg-[#12151B] p-4">
-                          <div className="text-[11px] uppercase tracking-wider text-stone-500 dark:text-zinc-400">
-                            Provider Margin
-                          </div>
-                          <div className="mt-1.5 text-xl font-semibold tabular-nums">
-                            {blueprint.tco_financials.provider_gross_margin_pct.toFixed(1)}%
-                          </div>
-                        </div>
-                      </div>
+                  {error && (
+                    <p className="text-[11px] text-rose-600 dark:text-rose-400">{error}</p>
+                  )}
 
-                      <div className="rounded-xl border border-stone-200 dark:border-zinc-800 bg-white dark:bg-[#12151B] p-5 space-y-3">
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <h3 className="text-xs font-semibold uppercase tracking-wider text-stone-500 dark:text-zinc-400">
-                            Executive Summary
-                          </h3>
-                          <div className="flex flex-wrap gap-1.5">
-                            {blueprint.compliance_frameworks.map((fw) => (
-                              <span
-                                key={fw}
-                                className="rounded-md bg-stone-100 dark:bg-zinc-800 px-2 py-0.5 text-[11px] font-medium text-stone-700 dark:text-zinc-300"
-                              >
-                                {fw}
+                  <button
+                    type="button"
+                    disabled={running || (briefText.trim().length < 20 && pendingFiles.length === 0)}
+                    onClick={handleRunAnalysis}
+                    className="w-full inline-flex items-center justify-center gap-2 rounded-md bg-teal-600 hover:bg-teal-700 py-2 text-xs font-semibold text-white disabled:opacity-40 transition"
+                  >
+                    <Cpu className={`h-3.5 w-3.5 ${running ? "animate-spin" : ""}`} />
+                    {running ? "Synthesizing..." : "Run Analysis"}
+                  </button>
+
+                  <div className="flex items-center justify-between text-[10px] text-[#5C6270] dark:text-[#8C95A6]">
+                    <span className="inline-flex items-center gap-1">
+                      <ShieldCheck className="h-3 w-3 text-teal-600 dark:text-teal-400" />
+                      PII Guardrail Active
+                    </span>
+                    {cloudSyncNote && <span className="truncate max-w-[170px]">{cloudSyncNote}</span>}
+                  </div>
+                </div>
+              </section>
+            )}
+
+            {/* =============================================================== */}
+            {/* PANE 3: EXECUTIVE DOSSIER & DELIVERABLES (Full-Height Scroll)   */}
+            {/* =============================================================== */}
+            <section className="flex-1 flex flex-col min-w-0 overflow-hidden bg-white dark:bg-[#0E1116]">
+              {/* Linear Minimal Tab Strip + Export Actions */}
+              <header className="h-12 shrink-0 px-5 border-b border-[#E6E4DE] dark:border-[#1D222B] flex items-center justify-between gap-4">
+                <div className="flex items-center gap-3 overflow-x-auto">
+                  {!sourcesOpen && (
+                    <button
+                      type="button"
+                      onClick={() => setSourcesOpen(true)}
+                      className="p-1 text-[#5C6270] hover:text-[#111315] dark:text-[#8C95A6] dark:hover:text-white shrink-0"
+                      title="Show Sources Pane"
+                    >
+                      <PanelLeftOpen className="h-4 w-4" />
+                    </button>
+                  )}
+
+                  {bp ? (
+                    <div className="flex items-center gap-1">
+                      {(
+                        [
+                          ["brief", "Brief & Topology"],
+                          ["matrix", `Matrix & RAG (${bp.matched_services.length + bp.kb_citations.length})`],
+                          ["financials", `Financials (${bp.currency})`],
+                          ["risks", "Risks & Discovery"],
+                        ] as const
+                      ).map(([tabId, label]) => (
+                        <button
+                          key={tabId}
+                          type="button"
+                          onClick={() => setDossierTab(tabId)}
+                          className={`px-3 py-1.5 rounded-md text-xs font-medium whitespace-nowrap transition ${
+                            dossierTab === tabId
+                              ? "bg-[#F5F4F0] dark:bg-[#181D26] text-[#111315] dark:text-white"
+                              : "text-[#5C6270] dark:text-[#8C95A6] hover:text-[#111315] dark:hover:text-zinc-200"
+                          }`}
+                        >
+                          {label}
+                        </button>
+                      ))}
+                    </div>
+                  ) : (
+                    <span className="text-xs font-medium text-[#5C6270] dark:text-[#8C95A6]">
+                      Executive Dossier
+                    </span>
+                  )}
+                </div>
+
+                {/* Compact Export Bar */}
+                {bp && (
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => void handleExport("pptx")}
+                      disabled={exporting !== null}
+                      className="inline-flex items-center gap-1 rounded-md bg-teal-600 hover:bg-teal-700 px-2.5 py-1 text-[11px] font-medium text-white transition"
+                    >
+                      <Presentation className="h-3.5 w-3.5" />
+                      {exporting === "pptx" ? "..." : "PPTX"}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleExport("pdf")}
+                      disabled={exporting !== null}
+                      className="inline-flex items-center gap-1 rounded-md border border-[#E6E4DE] dark:border-[#1D222B] px-2.5 py-1 text-[11px] font-medium hover:bg-stone-50 dark:hover:bg-zinc-800 transition"
+                    >
+                      <FileText className="h-3.5 w-3.5" />
+                      {exporting === "pdf" ? "..." : "PDF"}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleExport("xlsx")}
+                      disabled={exporting !== null}
+                      className="inline-flex items-center gap-1 rounded-md border border-[#E6E4DE] dark:border-[#1D222B] px-2.5 py-1 text-[11px] font-medium hover:bg-stone-50 dark:hover:bg-zinc-800 transition"
+                    >
+                      <FileSpreadsheet className="h-3.5 w-3.5" />
+                      {exporting === "xlsx" ? "..." : "XLSX"}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleExport("markdown")}
+                      disabled={exporting !== null}
+                      title="Export Markdown"
+                      className="p-1.5 rounded-md border border-[#E6E4DE] dark:border-[#1D222B] text-[#5C6270] hover:text-[#111315] dark:hover:text-white"
+                    >
+                      <Download className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                )}
+              </header>
+
+              {/* Scrollable Dossier Body */}
+              <div className="flex-1 overflow-y-auto">
+                {!bp ? (
+                  <div className="h-full flex flex-col items-center justify-center p-10 text-center">
+                    <div className="h-10 w-10 rounded-lg border border-[#E6E4DE] dark:border-[#1D222B] flex items-center justify-center mb-4">
+                      <Layers className="h-5 w-5 text-teal-600 dark:text-teal-400" />
+                    </div>
+                    <h2 className="text-base font-semibold tracking-tight">
+                      {activeProject ? activeProject.title : "Ready for Enterprise Solutioning"}
+                    </h2>
+                    <p className="text-xs text-[#5C6270] dark:text-[#8C95A6] mt-1.5 max-w-md leading-relaxed">
+                      Review the KAK/TOR sources or attach PDF/DOCX files on the left pane, then click{" "}
+                      <span className="font-semibold text-[#111315] dark:text-white">Run Analysis</span>{" "}
+                      to synthesize an architecture blueprint, Rupiah TCO model, and boardroom deliverables.
+                    </p>
+                    <button
+                      type="button"
+                      disabled={running || (briefText.trim().length < 20 && pendingFiles.length === 0)}
+                      onClick={handleRunAnalysis}
+                      className="mt-5 inline-flex items-center gap-2 rounded-md bg-teal-600 hover:bg-teal-700 px-4 py-2 text-xs font-semibold text-white disabled:opacity-40 transition"
+                    >
+                      <Cpu className={`h-3.5 w-3.5 ${running ? "animate-spin" : ""}`} />
+                      {running ? "Synthesizing..." : "Run Analysis Now"}
+                    </button>
+                  </div>
+                ) : (
+                  <>
+                    {/* TAB 1: BRIEF & TOPOLOGY */}
+                    {dossierTab === "brief" && (
+                      <div className="divide-y divide-[#E6E4DE] dark:divide-[#1D222B]">
+                        {/* Stripe-Style Continuous KPI Bar */}
+                        <div className="grid grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-[#E6E4DE] dark:divide-[#1D222B]">
+                          <div className="px-6 py-4">
+                            <div className="text-[11px] text-[#5C6270] dark:text-[#8C95A6]">
+                              Net {bp.tco_financials.contract_months}m TCO
+                            </div>
+                            <div className="mt-1 text-lg font-semibold font-mono tabular-nums">
+                              {formatMoney(bp.tco_financials.net_contract_tco, bp.currency, true)}
+                            </div>
+                          </div>
+                          <div className="px-6 py-4">
+                            <div className="text-[11px] text-[#5C6270] dark:text-[#8C95A6]">
+                              Est. Client ROI
+                            </div>
+                            <div className="mt-1 text-lg font-semibold font-mono text-teal-700 dark:text-teal-400 tabular-nums">
+                              {bp.tco_financials.client_roi_pct.toFixed(1)}%
+                            </div>
+                          </div>
+                          <div className="px-6 py-4">
+                            <div className="text-[11px] text-[#5C6270] dark:text-[#8C95A6]">
+                              Provider Margin
+                            </div>
+                            <div className="mt-1 text-lg font-semibold font-mono tabular-nums">
+                              {bp.tco_financials.provider_gross_margin_pct.toFixed(1)}%
+                            </div>
+                          </div>
+                          <div className="px-6 py-4">
+                            <div className="text-[11px] text-[#5C6270] dark:text-[#8C95A6]">
+                              PII Guardrail
+                            </div>
+                            <div className="mt-1 text-lg font-semibold font-mono tabular-nums">
+                              {bp.pii_report.total_redactions} masked
+                            </div>
+                          </div>
+                        </div>
+
+                        {/* Editorial Executive Summary */}
+                        <div className="px-6 py-6 space-y-3">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div>
+                              <span className="font-mono text-[11px] text-[#5C6270] dark:text-[#8C95A6]">
+                                {bp.blueprint_id} · {bp.mode_used.toUpperCase()} · {bp.output_language.toUpperCase()}
                               </span>
+                              <h2 className="text-lg font-semibold tracking-tight mt-0.5">
+                                {bp.client_label}
+                              </h2>
+                            </div>
+                            <div className="flex flex-wrap gap-1.5">
+                              {bp.compliance_frameworks.slice(0, 4).map((fw) => (
+                                <span
+                                  key={fw}
+                                  className="text-[11px] px-2 py-0.5 rounded border border-[#E6E4DE] dark:border-[#1D222B] text-[#5C6270] dark:text-[#8C95A6]"
+                                >
+                                  {fw}
+                                </span>
+                              ))}
+                            </div>
+                          </div>
+                          <p className="text-sm leading-relaxed text-[#2C313A] dark:text-[#D4D8E0] max-w-4xl">
+                            {bp.executive_summary}
+                          </p>
+                          {bp.llm_notes && (
+                            <p className="text-xs text-[#5C6270] dark:text-[#8C95A6]">
+                              {bp.llm_notes}
+                            </p>
+                          )}
+                        </div>
+
+                        {/* Topology */}
+                        <div className="px-6 py-6">
+                          <MermaidDiagram chart={bp.mermaid_architecture} isDark={isDark} />
+                        </div>
+
+                        {/* Linear Flat ADR List */}
+                        <div className="px-6 py-6 space-y-3">
+                          <h3 className="text-xs font-semibold uppercase tracking-wider text-[#5C6270] dark:text-[#8C95A6]">
+                            Architecture Decision Records
+                          </h3>
+                          <div className="divide-y divide-[#E6E4DE] dark:divide-[#1D222B] border-t border-b border-[#E6E4DE] dark:border-[#1D222B]">
+                            {bp.architecture_decisions.map((adr) => (
+                              <div key={adr.adr_id} className="py-3.5 grid grid-cols-1 md:grid-cols-12 gap-2 text-xs">
+                                <div className="md:col-span-4 font-semibold flex items-start gap-2">
+                                  <span className="font-mono text-[11px] text-teal-700 dark:text-teal-400">
+                                    {adr.adr_id}
+                                  </span>
+                                  <span>{adr.title}</span>
+                                </div>
+                                <div className="md:col-span-5 text-[#2C313A] dark:text-[#C5CBD6]">
+                                  {adr.decision}
+                                </div>
+                                <div className="md:col-span-3 text-[#5C6270] dark:text-[#8C95A6]">
+                                  {adr.trade_off}
+                                </div>
+                              </div>
                             ))}
                           </div>
                         </div>
-                        <p className="text-sm leading-relaxed text-stone-800 dark:text-zinc-200">
-                          {blueprint.executive_summary}
-                        </p>
-                        {blueprint.llm_notes && (
-                          <p className="text-xs text-stone-500 dark:text-zinc-400 border-t border-stone-100 dark:border-zinc-800 pt-2.5">
-                            {blueprint.llm_notes}
-                          </p>
-                        )}
                       </div>
+                    )}
 
-                      <MermaidDiagram
-                        chart={blueprint.mermaid_architecture}
-                        isDark={isDark}
-                      />
-
-                      <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
-                        {blueprint.architecture_decisions.map((adr) => (
-                          <div
-                            key={adr.adr_id}
-                            className="rounded-xl border border-stone-200 dark:border-zinc-800 bg-white dark:bg-[#12151B] p-4 space-y-1.5"
-                          >
-                            <div className="flex items-center gap-2">
-                              <span className="rounded bg-teal-600 px-1.5 py-0.5 text-[10px] font-bold text-white">
-                                {adr.adr_id}
-                              </span>
-                              <h4 className="text-xs font-semibold">{adr.title}</h4>
+                    {/* TAB 2: HEBBIA-STYLE MATRIX & GROUNDED RAG */}
+                    {dossierTab === "matrix" && (
+                      <div className="divide-y divide-[#E6E4DE] dark:divide-[#1D222B]">
+                        {bp.kb_citations.length > 0 && (
+                          <div className="px-6 py-5 space-y-3 bg-teal-50/40 dark:bg-teal-950/10">
+                            <h3 className="text-xs font-semibold text-teal-800 dark:text-teal-300">
+                              Custom Knowledge Base Citations ({bp.kb_citations.length})
+                            </h3>
+                            <div className="divide-y divide-teal-200/60 dark:divide-teal-900/50">
+                              {bp.kb_citations.map((h) => (
+                                <div key={h.chunk_id} className="py-2.5 text-xs space-y-1">
+                                  <div className="flex justify-between font-mono text-[11px]">
+                                    <span className="font-semibold text-teal-700 dark:text-teal-400">
+                                      {h.filename} · Hal {h.page_number}
+                                    </span>
+                                    <span className="text-[#5C6270] dark:text-[#8C95A6]">
+                                      RRF {h.hybrid_rrf_score.toFixed(4)}
+                                    </span>
+                                  </div>
+                                  <p className="text-[#5C6270] dark:text-[#C5CBD6]">{h.snippet}</p>
+                                </div>
+                              ))}
                             </div>
-                            <p className="text-xs text-stone-600 dark:text-zinc-300 leading-relaxed">
-                              {adr.decision}
-                            </p>
-                            <p className="text-[11px] text-stone-500 dark:text-zinc-400">
-                              <span className="font-semibold">Trade-off:</span> {adr.trade_off}
-                            </p>
                           </div>
-                        ))}
-                      </div>
-                    </div>
-                  )}
+                        )}
 
-                  {/* Tab 2: Grounding (Custom KB Citations + Service Catalog + Matrix) */}
-                  {dossierTab === "grounding" && (
-                    <div className="space-y-5">
-                      {blueprint.kb_citations.length > 0 && (
-                        <div className="rounded-xl border border-teal-200 dark:border-teal-800/70 bg-teal-50/50 dark:bg-teal-950/20 p-4 space-y-3">
-                          <h3 className="text-xs font-semibold uppercase tracking-wider text-teal-800 dark:text-teal-300">
-                            Cited from Your Custom Knowledge Base ({blueprint.kb_citations.length})
+                        <div className="overflow-x-auto">
+                          <div className="px-6 py-3 border-b border-[#E6E4DE] dark:border-[#1D222B]">
+                            <h3 className="text-xs font-semibold">
+                              Grounded Service Catalog Mapping (Hybrid BM25 + Vector RRF)
+                            </h3>
+                          </div>
+                          <table className="w-full text-left text-xs">
+                            <thead className="border-b border-[#E6E4DE] dark:border-[#1D222B] text-[11px] text-[#5C6270] dark:text-[#8C95A6]">
+                              <tr>
+                                <th className="px-6 py-2.5 font-medium">SKU</th>
+                                <th className="px-4 py-2.5 font-medium">Service</th>
+                                <th className="px-4 py-2.5 font-medium text-right">Qty</th>
+                                <th className="px-4 py-2.5 font-medium text-right">SLA</th>
+                                <th className="px-6 py-2.5 font-medium text-right">Hybrid RRF</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-[#E6E4DE]/70 dark:divide-[#1D222B]/80">
+                              {bp.matched_services.map((svc) => (
+                                <tr key={svc.service_id}>
+                                  <td className="px-6 py-3 font-mono text-[11px] text-teal-700 dark:text-teal-400">
+                                    {svc.service_id}
+                                  </td>
+                                  <td className="px-4 py-3">
+                                    <div className="font-medium">{svc.name}</div>
+                                    <div className="text-[11px] text-[#5C6270] dark:text-[#8C95A6]">
+                                      {svc.rationale}
+                                    </div>
+                                  </td>
+                                  <td className="px-4 py-3 text-right font-mono tabular-nums">
+                                    {svc.recommended_quantity}x
+                                  </td>
+                                  <td className="px-4 py-3 text-right font-mono tabular-nums">
+                                    {svc.sla_uptime_pct}%
+                                  </td>
+                                  <td className="px-6 py-3 text-right font-mono font-semibold tabular-nums">
+                                    {svc.hybrid_rrf_score.toFixed(4)}
+                                  </td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+
+                        <div className="overflow-x-auto">
+                          <div className="px-6 py-3 border-b border-[#E6E4DE] dark:border-[#1D222B]">
+                            <h3 className="text-xs font-semibold">
+                              Clause-by-Clause Requirements Matrix
+                            </h3>
+                          </div>
+                          <table className="w-full text-left text-xs">
+                            <thead className="border-b border-[#E6E4DE] dark:border-[#1D222B] text-[11px] text-[#5C6270] dark:text-[#8C95A6]">
+                              <tr>
+                                <th className="px-6 py-2.5 font-medium">ID</th>
+                                <th className="px-4 py-2.5 font-medium">Domain</th>
+                                <th className="px-4 py-2.5 font-medium">Priority</th>
+                                <th className="px-6 py-2.5 font-medium">Requirement Summary</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-[#E6E4DE]/70 dark:divide-[#1D222B]/80">
+                              {bp.requirements.map((req) => (
+                                <tr key={req.req_id}>
+                                  <td className="px-6 py-3 font-mono font-medium">{req.req_id}</td>
+                                  <td className="px-4 py-3 font-medium">{req.domain}</td>
+                                  <td className="px-4 py-3">
+                                    <span
+                                      className={`font-mono text-[11px] font-medium ${
+                                        req.priority === "Must-Have"
+                                          ? "text-rose-600 dark:text-rose-400"
+                                          : "text-amber-600 dark:text-amber-400"
+                                      }`}
+                                    >
+                                      {req.priority}
+                                    </span>
+                                  </td>
+                                  <td className="px-6 py-3 text-[#2C313A] dark:text-[#C5CBD6]">
+                                    {req.summary}
+                                  </td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      </div>
+                    )}
+
+                    {/* TAB 3: STRIPE FINANCIALS & INTERACTIVE TCO */}
+                    {dossierTab === "financials" && (
+                      <TCOSimulatorPanel
+                        key={`${bp.blueprint_id}-${bp.currency}`}
+                        initialTco={bp.tco_financials}
+                        outputLanguage={bp.output_language}
+                        isDark={isDark}
+                        onTcoUpdated={(t) => void handleTcoUpdated(t)}
+                      />
+                    )}
+
+                    {/* TAB 4: RISKS & DISCOVERY */}
+                    {dossierTab === "risks" && (
+                      <div className="grid grid-cols-1 lg:grid-cols-2 divide-y lg:divide-y-0 lg:divide-x divide-[#E6E4DE] dark:divide-[#1D222B]">
+                        <div className="px-6 py-5 space-y-3">
+                          <h3 className="text-xs font-semibold uppercase tracking-wider text-[#5C6270] dark:text-[#8C95A6]">
+                            Risk Register & Mitigation
                           </h3>
-                          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                            {blueprint.kb_citations.map((hit) => (
-                              <div
-                                key={hit.chunk_id}
-                                className="rounded-lg border border-teal-200/80 dark:border-teal-900 bg-white dark:bg-[#12151B] p-3 space-y-1"
-                              >
-                                <div className="flex justify-between text-[11px]">
-                                  <span className="font-semibold text-teal-700 dark:text-teal-400">
-                                    {hit.filename} · Hal {hit.page_number}
+                          <div className="divide-y divide-[#E6E4DE] dark:divide-[#1D222B]">
+                            {bp.risk_register.map((risk) => (
+                              <div key={risk.risk_id} className="py-3.5 space-y-1 text-xs">
+                                <div className="flex items-center justify-between">
+                                  <span className="font-semibold">
+                                    {risk.risk_id} · {risk.category}
                                   </span>
-                                  <span className="font-mono text-stone-400">
-                                    RRF {hit.hybrid_rrf_score.toFixed(4)}
+                                  <span
+                                    className={`font-mono text-[11px] font-semibold ${
+                                      risk.severity === "High"
+                                        ? "text-rose-600 dark:text-rose-400"
+                                        : risk.severity === "Medium"
+                                        ? "text-amber-600 dark:text-amber-400"
+                                        : "text-teal-700 dark:text-teal-400"
+                                    }`}
+                                  >
+                                    {risk.severity}
                                   </span>
                                 </div>
-                                <p className="text-xs text-stone-600 dark:text-zinc-300">
-                                  {hit.snippet}
+                                <p className="text-[#2C313A] dark:text-[#C5CBD6]">{risk.description}</p>
+                                <p className="text-[11px] text-[#5C6270] dark:text-[#8C95A6]">
+                                  Mitigation: {risk.mitigation}
                                 </p>
                               </div>
                             ))}
                           </div>
                         </div>
-                      )}
 
-                      <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
-                        {blueprint.matched_services.map((svc) => (
-                          <div
-                            key={svc.service_id}
-                            className="rounded-xl border border-stone-200 dark:border-zinc-800 bg-white dark:bg-[#12151B] p-4 space-y-2"
-                          >
-                            <div className="flex items-start justify-between gap-2">
-                              <div>
-                                <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-stone-100 dark:bg-zinc-800 text-stone-600 dark:text-zinc-300">
-                                  {svc.service_id}
-                                </span>
-                                <h4 className="mt-1 text-sm font-semibold">{svc.name}</h4>
-                              </div>
-                              <span className="rounded-full bg-teal-50 dark:bg-teal-950/60 border border-teal-200 dark:border-teal-800 px-2 py-0.5 text-[11px] font-semibold text-teal-800 dark:text-teal-300">
-                                SLA {svc.sla_uptime_pct}%
-                              </span>
-                            </div>
-                            <p className="text-xs text-stone-600 dark:text-zinc-400">
-                              {svc.rationale}
-                            </p>
-                            <div className="flex items-center justify-between pt-2 border-t border-stone-100 dark:border-zinc-800 text-[11px] font-mono text-stone-500 dark:text-zinc-400">
-                              <span>Qty: {svc.recommended_quantity}x</span>
-                              <span>BM25 {svc.bm25_score.toFixed(2)}</span>
-                              <span>Cos {svc.semantic_score.toFixed(3)}</span>
-                              <span className="text-teal-700 dark:text-teal-400 font-semibold">
-                                RRF {svc.hybrid_rrf_score.toFixed(4)}
-                              </span>
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-
-                      <div className="rounded-xl border border-stone-200 dark:border-zinc-800 bg-white dark:bg-[#12151B] overflow-hidden">
-                        <div className="px-4 py-3 border-b border-stone-200/80 dark:border-zinc-800 bg-stone-50/70 dark:bg-[#161A22]">
-                          <h3 className="text-xs font-semibold uppercase tracking-wider text-stone-600 dark:text-zinc-300">
-                            Clause-by-Clause Requirements Matrix
+                        <div className="px-6 py-5 space-y-3">
+                          <h3 className="text-xs font-semibold uppercase tracking-wider text-[#5C6270] dark:text-[#8C95A6]">
+                            Client Discovery Workshop Agenda
                           </h3>
-                        </div>
-                        <table className="w-full text-left text-xs">
-                          <thead className="border-b border-stone-200 dark:border-zinc-800 text-[11px] uppercase tracking-wider text-stone-500 dark:text-zinc-400">
-                            <tr>
-                              <th className="px-4 py-2.5">ID</th>
-                              <th className="px-4 py-2.5">Domain</th>
-                              <th className="px-4 py-2.5">Priority</th>
-                              <th className="px-4 py-2.5">Requirement</th>
-                            </tr>
-                          </thead>
-                          <tbody className="divide-y divide-stone-100 dark:divide-zinc-800/80">
-                            {blueprint.requirements.map((req) => (
-                              <tr key={req.req_id}>
-                                <td className="px-4 py-2.5 font-mono font-semibold">
-                                  {req.req_id}
-                                </td>
-                                <td className="px-4 py-2.5 font-medium">{req.domain}</td>
-                                <td className="px-4 py-2.5">
-                                  <span
-                                    className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
-                                      req.priority === "Must-Have"
-                                        ? "bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300"
-                                        : "bg-amber-50 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300"
-                                    }`}
-                                  >
-                                    {req.priority}
-                                  </span>
-                                </td>
-                                <td className="px-4 py-2.5 text-stone-600 dark:text-zinc-300">
-                                  {req.summary}
-                                </td>
-                              </tr>
+                          <ol className="divide-y divide-[#E6E4DE] dark:divide-[#1D222B]">
+                            {bp.discovery_questions.map((q, idx) => (
+                              <li key={idx} className="py-3.5 flex items-start gap-3 text-xs leading-relaxed">
+                                <span className="font-mono text-[11px] text-teal-700 dark:text-teal-400 font-semibold">
+                                  0{idx + 1}
+                                </span>
+                                <span className="text-[#2C313A] dark:text-[#D4D8E0]">{q}</span>
+                              </li>
                             ))}
-                          </tbody>
-                        </table>
-                      </div>
-                    </div>
-                  )}
-
-                  {/* Tab 3: Commercials & ROI (Recharts + Interactive Sliders) */}
-                  {dossierTab === "commercials" && (
-                    <TCOSimulatorPanel
-                      key={`${blueprint.blueprint_id}-${blueprint.currency}`}
-                      initialTco={blueprint.tco_financials}
-                      outputLanguage={blueprint.output_language}
-                      isDark={isDark}
-                      onTcoUpdated={handleTcoUpdated}
-                    />
-                  )}
-
-                  {/* Tab 4: Risks & Discovery */}
-                  {dossierTab === "risks" && (
-                    <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-                      <div className="rounded-xl border border-stone-200 dark:border-zinc-800 bg-white dark:bg-[#12151B] p-5 space-y-3">
-                        <div className="flex items-center gap-2">
-                          <ShieldAlert className="h-4 w-4 text-amber-500" />
-                          <h3 className="text-xs font-semibold uppercase tracking-wider">
-                            Risk Register & Mitigation
-                          </h3>
-                        </div>
-                        <div className="space-y-3">
-                          {blueprint.risk_register.map((risk) => (
-                            <div
-                              key={risk.risk_id}
-                              className="rounded-lg border border-stone-200 dark:border-zinc-800 p-3.5 space-y-1.5"
-                            >
-                              <div className="flex items-center justify-between">
-                                <span className="text-xs font-semibold">
-                                  {risk.risk_id} · {risk.category}
-                                </span>
-                                <span
-                                  className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
-                                    risk.severity === "High"
-                                      ? "bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300"
-                                      : risk.severity === "Medium"
-                                      ? "bg-amber-50 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300"
-                                      : "bg-teal-50 dark:bg-teal-950/60 text-teal-800 dark:text-teal-300"
-                                  }`}
-                                >
-                                  {risk.severity}
-                                </span>
-                              </div>
-                              <p className="text-xs text-stone-700 dark:text-zinc-300">
-                                {risk.description}
-                              </p>
-                              <p className="text-[11px] text-stone-500 dark:text-zinc-400">
-                                <span className="font-semibold">Mitigation:</span>{" "}
-                                {risk.mitigation}
-                              </p>
-                            </div>
-                          ))}
+                          </ol>
                         </div>
                       </div>
-
-                      <div className="rounded-xl border border-stone-200 dark:border-zinc-800 bg-white dark:bg-[#12151B] p-5 space-y-3">
-                        <h3 className="text-xs font-semibold uppercase tracking-wider">
-                          Client Discovery Workshop Checklist
-                        </h3>
-                        <ul className="space-y-2.5">
-                          {blueprint.discovery_questions.map((q, idx) => (
-                            <li
-                              key={idx}
-                              className="flex items-start gap-2.5 rounded-lg border border-stone-200/80 dark:border-zinc-800 bg-stone-50/50 dark:bg-[#0D1015] p-3 text-xs leading-relaxed"
-                            >
-                              <span className="h-5 w-5 rounded-full bg-teal-600/15 text-teal-700 dark:text-teal-400 font-bold text-[11px] flex items-center justify-center shrink-0">
-                                {idx + 1}
-                              </span>
-                              <span>{q}</span>
-                            </li>
-                          ))}
-                        </ul>
-                      </div>
-                    </div>
-                  )}
-                </section>
-              )}
-            </>
-          )}
-        </main>
+                    )}
+                  </>
+                )}
+              </div>
+            </section>
+          </div>
+        )}
       </div>
+
+      {/* New Project Modal (Linear Quick-Create Style) */}
+      {newProjectModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-xs p-4">
+          <form
+            onSubmit={handleCreateProject}
+            className="w-full max-w-md rounded-xl border border-[#E6E4DE] dark:border-[#1D222B] bg-white dark:bg-[#0E1116] shadow-2xl overflow-hidden"
+          >
+            <div className="px-5 py-3.5 border-b border-[#E6E4DE] dark:border-[#1D222B] flex items-center justify-between">
+              <h2 className="text-xs font-semibold">New Solution Project Thread</h2>
+              <button
+                type="button"
+                onClick={() => setNewProjectModal(false)}
+                className="text-[#5C6270] hover:text-[#111315] dark:hover:text-white"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="p-5 space-y-4">
+              <div>
+                <label className="block text-[11px] font-medium text-[#5C6270] dark:text-[#8C95A6] mb-1">
+                  Project Name (KAK / TOR / Deal)
+                </label>
+                <input
+                  type="text"
+                  required
+                  autoFocus
+                  value={newTitle}
+                  onChange={(e) => setNewTitle(e.target.value)}
+                  placeholder="e.g. KAK Hybrid Cloud & SOC — PT Energi BUMN"
+                  className="w-full rounded-md border border-[#E6E4DE] dark:border-[#1D222B] bg-transparent px-3 py-2 text-xs focus:outline-none focus:border-teal-600"
+                />
+              </div>
+              <div className="grid grid-cols-3 gap-2.5">
+                <div>
+                  <label className="block text-[11px] text-[#5C6270] dark:text-[#8C95A6] mb-1">
+                    Input Type
+                  </label>
+                  <select
+                    value={newType}
+                    onChange={(e) =>
+                      setNewType(e.target.value as "kak" | "tor" | "email_thread" | "rfp")
+                    }
+                    className="w-full rounded-md border border-[#E6E4DE] dark:border-[#1D222B] bg-transparent px-2 py-1.5 text-xs"
+                  >
+                    <option value="kak">KAK</option>
+                    <option value="tor">TOR</option>
+                    <option value="email_thread">Email</option>
+                    <option value="rfp">RFP</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[11px] text-[#5C6270] dark:text-[#8C95A6] mb-1">
+                    Output Lang
+                  </label>
+                  <select
+                    value={newLang}
+                    onChange={(e) => setNewLang(e.target.value as OutputLanguage)}
+                    className="w-full rounded-md border border-[#E6E4DE] dark:border-[#1D222B] bg-transparent px-2 py-1.5 text-xs"
+                  >
+                    <option value="id">Indonesia</option>
+                    <option value="en">English</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[11px] text-[#5C6270] dark:text-[#8C95A6] mb-1">
+                    Currency
+                  </label>
+                  <select
+                    value={newCurrency}
+                    onChange={(e) => setNewCurrency(e.target.value as CurrencyCode)}
+                    className="w-full rounded-md border border-[#E6E4DE] dark:border-[#1D222B] bg-transparent px-2 py-1.5 text-xs"
+                  >
+                    <option value="IDR">IDR (Rp)</option>
+                    <option value="USD">USD ($)</option>
+                  </select>
+                </div>
+              </div>
+              <div className="flex justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setNewProjectModal(false)}
+                  className="rounded-md border border-[#E6E4DE] dark:border-[#1D222B] px-3 py-1.5 text-xs"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="rounded-md bg-teal-600 hover:bg-teal-700 px-4 py-1.5 text-xs font-medium text-white"
+                >
+                  Create Project
+                </button>
+              </div>
+            </div>
+          </form>
+        </div>
+      )}
 
       <AuthModal
         open={authOpen}
         onClose={() => setAuthOpen(false)}
-        onAuthenticated={(newSession) => setSession(newSession)}
+        onAuthenticated={(s) => setSession(s)}
       />
     </div>
   );

@@ -1,8 +1,9 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { KeyRound, Lock, ShieldCheck, Trash2 } from "lucide-react";
+import { ShieldCheck, Trash2 } from "lucide-react";
 import { clearCredentials, fetchCredentials, saveCredentials } from "@/lib/api";
+import { isSupabaseConfigured } from "@/lib/supabase";
 import type { AuthSession, MaskedCredentialsResponse } from "@/lib/types";
 
 interface SecurityVaultPanelProps {
@@ -24,8 +25,7 @@ export function SecurityVaultPanel({
   const [openaiModel, setOpenaiModel] = useState("gpt-4o-mini");
 
   const [saving, setSaving] = useState(false);
-  const [toast, setToast] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<{ type: "ok" | "err"; text: string } | null>(null);
 
   const loadVault = useCallback(async () => {
     try {
@@ -37,7 +37,7 @@ export function SecurityVaultPanel({
       setOpenaiBaseUrl(data.openai_base_url || "https://api.openai.com/v1");
       setOpenaiModel(data.openai_model || "gpt-4o-mini");
     } catch {
-      // backend offline
+      // offline
     }
   }, [session]);
 
@@ -52,15 +52,14 @@ export function SecurityVaultPanel({
       return;
     }
     setSaving(true);
-    setToast(null);
-    setError(null);
+    setNotice(null);
     try {
       const res = await saveCredentials(
         {
           default_provider: defaultProvider,
           embedding_mode: embeddingMode,
-          gemini_api_key: geminiKey.trim() ? geminiKey.trim() : undefined,
-          openai_api_key: openaiKey.trim() ? openaiKey.trim() : undefined,
+          gemini_api_key: geminiKey.trim() || undefined,
+          openai_api_key: openaiKey.trim() || undefined,
           openai_base_url: openaiBaseUrl.trim() || undefined,
           gemini_model: geminiModel.trim() || undefined,
           openai_model: openaiModel.trim() || undefined,
@@ -70,9 +69,15 @@ export function SecurityVaultPanel({
       setVault(res);
       setGeminiKey("");
       setOpenaiKey("");
-      setToast("Credentials encrypted (AES-256 Fernet) and saved strictly to your user vault.");
+      setNotice({
+        type: "ok",
+        text: "Credentials encrypted at rest (AES-256 Fernet) and bound strictly to your user ID.",
+      });
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to save vault");
+      setNotice({
+        type: "err",
+        text: err instanceof Error ? err.message : "Failed to save credentials",
+      });
     } finally {
       setSaving(false);
     }
@@ -81,188 +86,195 @@ export function SecurityVaultPanel({
   const handleClear = async () => {
     if (!session) return;
     await clearCredentials(session);
-    setToast("All stored BYOK credentials wiped for your account.");
+    setNotice({ type: "ok", text: "All stored BYOK keys permanently wiped." });
     await loadVault();
   };
 
   return (
-    <div className="max-w-3xl space-y-6">
-      <div>
-        <h2 className="text-lg font-semibold tracking-tight">
-          BYOK Credential Vault & Multi-User Security
-        </h2>
-        <p className="text-xs text-stone-500 dark:text-zinc-400 mt-0.5">
-          Bring Your Own Keys (Gemini, OpenAI, or Sovereign/Ollama custom endpoint). Keys are encrypted at rest with AES-256 Fernet, isolated per user, and never returned in plaintext.
-        </p>
-      </div>
-
-      {!session && (
-        <div className="rounded-xl border border-amber-200 dark:border-amber-900/50 bg-amber-50 dark:bg-amber-950/30 p-4 flex items-center justify-between gap-4">
-          <div className="text-xs text-amber-900 dark:text-amber-200">
-            <span className="font-semibold">Authentication required for Live Mode & BYOK Vault.</span>{" "}
-            Public visitors stay safely in Zero-Cost Demo Mode.
-          </div>
+    <div className="h-full flex flex-col overflow-hidden bg-white dark:bg-[#0E1116]">
+      <div className="h-12 shrink-0 px-6 border-b border-[#E6E4DE] dark:border-[#1D222B] flex items-center justify-between">
+        <div className="flex items-center gap-3">
+          <h1 className="text-sm font-semibold tracking-tight">BYOK & Security Vault</h1>
+          <span className="text-[11px] font-mono text-teal-700 dark:text-teal-400">
+            {isSupabaseConfigured ? "Supabase Auth Connected" : "Local Multi-User Mode"}
+          </span>
+        </div>
+        {session && (vault?.has_gemini_key || vault?.has_openai_key) && (
           <button
             type="button"
-            onClick={onOpenAuth}
-            className="shrink-0 rounded-lg bg-stone-900 dark:bg-teal-600 px-3.5 py-2 text-xs font-semibold text-white hover:opacity-90"
+            onClick={handleClear}
+            className="inline-flex items-center gap-1 text-xs text-rose-600 dark:text-rose-400 hover:underline"
           >
-            Sign In
+            <Trash2 className="h-3.5 w-3.5" /> Revoke all keys
           </button>
-        </div>
-      )}
+        )}
+      </div>
 
-      {toast && (
-        <div className="rounded-xl border border-teal-200 dark:border-teal-800 bg-teal-50 dark:bg-teal-950/40 px-4 py-2.5 text-xs text-teal-800 dark:text-teal-300 flex items-center gap-2">
-          <ShieldCheck className="h-4 w-4" /> {toast}
-        </div>
-      )}
-      {error && (
-        <div className="rounded-xl border border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 px-4 py-2.5 text-xs text-rose-700 dark:text-rose-300">
-          {error}
-        </div>
-      )}
-
-      <form
-        onSubmit={handleSave}
-        className="rounded-xl border border-stone-200 dark:border-zinc-800 bg-white dark:bg-[#12151B] p-6 space-y-5"
-      >
-        <div className="flex items-center justify-between border-b border-stone-100 dark:border-zinc-800 pb-3">
-          <div className="flex items-center gap-2">
-            <Lock className="h-4 w-4 text-teal-600 dark:text-teal-400" />
-            <span className="text-xs font-semibold uppercase tracking-wider">
-              Encrypted User Vault ({session ? session.email : "Not Signed In"})
-            </span>
-          </div>
-          {session && (vault?.has_gemini_key || vault?.has_openai_key) && (
-            <button
-              type="button"
-              onClick={handleClear}
-              className="inline-flex items-center gap-1 text-xs text-rose-600 dark:text-rose-400 hover:underline"
+      <div className="flex-1 overflow-y-auto">
+        <form
+          onSubmit={handleSave}
+          className="max-w-4xl mx-auto divide-y divide-[#E6E4DE] dark:divide-[#1D222B]"
+        >
+          {notice && (
+            <div
+              className={`px-6 py-3 text-xs flex items-center gap-2 ${
+                notice.type === "err"
+                  ? "text-rose-700 dark:text-rose-400 bg-rose-50/60 dark:bg-rose-950/20"
+                  : "text-teal-800 dark:text-teal-300 bg-teal-50/60 dark:bg-teal-950/20"
+              }`}
             >
-              <Trash2 className="h-3.5 w-3.5" /> Wipe Keys
-            </button>
+              <ShieldCheck className="h-4 w-4 shrink-0" />
+              {notice.text}
+            </div>
           )}
-        </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <div>
-            <label className="block text-xs font-medium text-stone-600 dark:text-zinc-400 mb-1">
-              Default Live LLM Provider
-            </label>
-            <select
-              value={defaultProvider}
-              onChange={(e) =>
-                setDefaultProvider(e.target.value as "gemini" | "openai")
-              }
-              className="w-full rounded-lg border border-stone-200 dark:border-zinc-700 bg-stone-50 dark:bg-zinc-900 px-3 py-2 text-xs"
+          {/* Stripe 2-Col Section 1: Identity & Isolation */}
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-6 px-6 py-6">
+            <div>
+              <h2 className="text-xs font-semibold">Workspace Identity</h2>
+              <p className="text-xs text-[#5C6270] dark:text-[#8C95A6] mt-1 leading-relaxed">
+                Public visitors stay in Demo Mode. Sign in with Supabase Auth to unlock multi-user RLS isolation and Live LLM credentials.
+              </p>
+            </div>
+            <div className="md:col-span-2 flex items-center justify-between border border-[#E6E4DE] dark:border-[#1D222B] rounded-lg px-4 py-3">
+              <div>
+                <div className="text-xs font-medium">
+                  {session ? session.email : "Not signed in (Demo Sandbox)"}
+                </div>
+                <div className="text-[11px] font-mono text-[#5C6270] dark:text-[#8C95A6] mt-0.5">
+                  {session ? `UID: ${session.userId}` : "Sign in to encrypt and store personal API keys"}
+                </div>
+              </div>
+              {!session && (
+                <button
+                  type="button"
+                  onClick={onOpenAuth}
+                  className="rounded-md bg-teal-600 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-teal-700"
+                >
+                  Sign In
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* Stripe 2-Col Section 2: Default Routing */}
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-6 px-6 py-6">
+            <div>
+              <h2 className="text-xs font-semibold">Model & Embedding Defaults</h2>
+              <p className="text-xs text-[#5C6270] dark:text-[#8C95A6] mt-1 leading-relaxed">
+                Choose your preferred Live LLM engine and whether custom RAG documents use free local vectors or your BYOK embedding API.
+              </p>
+            </div>
+            <div className="md:col-span-2 grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-[11px] font-medium text-[#5C6270] dark:text-[#8C95A6] mb-1">
+                  Live LLM Provider
+                </label>
+                <select
+                  value={defaultProvider}
+                  onChange={(e) => setDefaultProvider(e.target.value as "gemini" | "openai")}
+                  className="w-full rounded-md border border-[#E6E4DE] dark:border-[#1D222B] bg-transparent px-3 py-2 text-xs"
+                >
+                  <option value="gemini">Google Gemini API</option>
+                  <option value="openai">OpenAI / Custom Sovereign Endpoint</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-[11px] font-medium text-[#5C6270] dark:text-[#8C95A6] mb-1">
+                  RAG Embedding Engine
+                </label>
+                <select
+                  value={embeddingMode}
+                  onChange={(e) => setEmbeddingMode(e.target.value as "local_free" | "byok_api")}
+                  className="w-full rounded-md border border-[#E6E4DE] dark:border-[#1D222B] bg-transparent px-3 py-2 text-xs"
+                >
+                  <option value="local_free">Local Free (0 Cost Multilingual)</option>
+                  <option value="byok_api">BYOK API Vector (Gemini / OpenAI)</option>
+                </select>
+              </div>
+            </div>
+          </div>
+
+          {/* Stripe 2-Col Section 3: Google Gemini Key */}
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-6 px-6 py-6">
+            <div>
+              <h2 className="text-xs font-semibold">Google Gemini BYOK</h2>
+              <p className="text-xs text-[#5C6270] dark:text-[#8C95A6] mt-1 leading-relaxed">
+                Stored encrypted with AES-256 Fernet. Never returned in plaintext.
+              </p>
+              {vault?.has_gemini_key && (
+                <div className="mt-2 inline-block font-mono text-[11px] text-teal-700 dark:text-teal-400">
+                  Active: {vault.gemini_key_masked}
+                </div>
+              )}
+            </div>
+            <div className="md:col-span-2 grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <input
+                type="password"
+                value={geminiKey}
+                onChange={(e) => setGeminiKey(e.target.value)}
+                placeholder={vault?.has_gemini_key ? "Paste new key to rotate..." : "AIzaSy..."}
+                className="sm:col-span-2 rounded-md border border-[#E6E4DE] dark:border-[#1D222B] bg-transparent px-3 py-2 text-xs font-mono focus:outline-none focus:border-teal-600"
+              />
+              <input
+                type="text"
+                value={geminiModel}
+                onChange={(e) => setGeminiModel(e.target.value)}
+                className="rounded-md border border-[#E6E4DE] dark:border-[#1D222B] bg-transparent px-3 py-2 text-xs font-mono focus:outline-none focus:border-teal-600"
+              />
+            </div>
+          </div>
+
+          {/* Stripe 2-Col Section 4: OpenAI / Sovereign Custom Endpoint */}
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-6 px-6 py-6">
+            <div>
+              <h2 className="text-xs font-semibold">OpenAI / Custom Endpoint</h2>
+              <p className="text-xs text-[#5C6270] dark:text-[#8C95A6] mt-1 leading-relaxed">
+                Works with OpenAI, OpenRouter, Azure OpenAI, vLLM, or Sovereign private LLM gateways.
+              </p>
+              {vault?.has_openai_key && (
+                <div className="mt-2 inline-block font-mono text-[11px] text-teal-700 dark:text-teal-400">
+                  Active: {vault.openai_key_masked}
+                </div>
+              )}
+            </div>
+            <div className="md:col-span-2 space-y-3">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <input
+                  type="password"
+                  value={openaiKey}
+                  onChange={(e) => setOpenaiKey(e.target.value)}
+                  placeholder={vault?.has_openai_key ? "Paste new key to rotate..." : "sk-..."}
+                  className="sm:col-span-2 rounded-md border border-[#E6E4DE] dark:border-[#1D222B] bg-transparent px-3 py-2 text-xs font-mono focus:outline-none focus:border-teal-600"
+                />
+                <input
+                  type="text"
+                  value={openaiModel}
+                  onChange={(e) => setOpenaiModel(e.target.value)}
+                  className="rounded-md border border-[#E6E4DE] dark:border-[#1D222B] bg-transparent px-3 py-2 text-xs font-mono focus:outline-none focus:border-teal-600"
+                />
+              </div>
+              <input
+                type="url"
+                value={openaiBaseUrl}
+                onChange={(e) => setOpenaiBaseUrl(e.target.value)}
+                placeholder="https://api.openai.com/v1"
+                className="w-full rounded-md border border-[#E6E4DE] dark:border-[#1D222B] bg-transparent px-3 py-2 text-xs font-mono focus:outline-none focus:border-teal-600"
+              />
+            </div>
+          </div>
+
+          <div className="px-6 py-5 flex justify-end">
+            <button
+              type="submit"
+              disabled={saving}
+              className="rounded-md bg-teal-600 hover:bg-teal-700 px-4 py-2 text-xs font-medium text-white disabled:opacity-50 transition"
             >
-              <option value="gemini">Google Gemini API</option>
-              <option value="openai">OpenAI / Custom Compatible Endpoint</option>
-            </select>
+              {saving ? "Encrypting..." : "Save Encrypted Vault"}
+            </button>
           </div>
-          <div>
-            <label className="block text-xs font-medium text-stone-600 dark:text-zinc-400 mb-1">
-              Default RAG Embedding Strategy
-            </label>
-            <select
-              value={embeddingMode}
-              onChange={(e) =>
-                setEmbeddingMode(e.target.value as "local_free" | "byok_api")
-              }
-              className="w-full rounded-lg border border-stone-200 dark:border-zinc-700 bg-stone-50 dark:bg-zinc-900 px-3 py-2 text-xs"
-            >
-              <option value="local_free">Local Free (Zero API Cost)</option>
-              <option value="byok_api">BYOK API Embedding (Gemini/OpenAI)</option>
-            </select>
-          </div>
-        </div>
-
-        {/* Gemini BYOK */}
-        <div className="rounded-xl border border-stone-200/80 dark:border-zinc-800 p-4 space-y-3">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold flex items-center gap-1.5">
-              <KeyRound className="h-3.5 w-3.5 text-teal-600 dark:text-teal-400" />
-              Google Gemini API
-            </span>
-            {vault?.has_gemini_key && (
-              <span className="font-mono text-[11px] px-2 py-0.5 rounded bg-teal-50 dark:bg-teal-950/60 text-teal-800 dark:text-teal-300">
-                Saved: {vault.gemini_key_masked}
-              </span>
-            )}
-          </div>
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <input
-              type="password"
-              value={geminiKey}
-              onChange={(e) => setGeminiKey(e.target.value)}
-              placeholder={
-                vault?.has_gemini_key
-                  ? "Enter new key to rotate..."
-                  : "AIzaSy..."
-              }
-              className="sm:col-span-2 rounded-lg border border-stone-200 dark:border-zinc-700 bg-stone-50 dark:bg-zinc-900 px-3 py-2 text-xs font-mono"
-            />
-            <input
-              type="text"
-              value={geminiModel}
-              onChange={(e) => setGeminiModel(e.target.value)}
-              placeholder="gemini-2.5-flash"
-              className="rounded-lg border border-stone-200 dark:border-zinc-700 bg-stone-50 dark:bg-zinc-900 px-3 py-2 text-xs font-mono"
-            />
-          </div>
-        </div>
-
-        {/* OpenAI / Custom Sovereign Endpoint */}
-        <div className="rounded-xl border border-stone-200/80 dark:border-zinc-800 p-4 space-y-3">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold flex items-center gap-1.5">
-              <KeyRound className="h-3.5 w-3.5 text-teal-600 dark:text-teal-400" />
-              OpenAI / Custom Sovereign Endpoint (vLLM / Ollama / OpenRouter)
-            </span>
-            {vault?.has_openai_key && (
-              <span className="font-mono text-[11px] px-2 py-0.5 rounded bg-teal-50 dark:bg-teal-950/60 text-teal-800 dark:text-teal-300">
-                Saved: {vault.openai_key_masked}
-              </span>
-            )}
-          </div>
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <input
-              type="password"
-              value={openaiKey}
-              onChange={(e) => setOpenaiKey(e.target.value)}
-              placeholder={
-                vault?.has_openai_key ? "Enter new key to rotate..." : "sk-..."
-              }
-              className="sm:col-span-2 rounded-lg border border-stone-200 dark:border-zinc-700 bg-stone-50 dark:bg-zinc-900 px-3 py-2 text-xs font-mono"
-            />
-            <input
-              type="text"
-              value={openaiModel}
-              onChange={(e) => setOpenaiModel(e.target.value)}
-              placeholder="gpt-4o-mini"
-              className="rounded-lg border border-stone-200 dark:border-zinc-700 bg-stone-50 dark:bg-zinc-900 px-3 py-2 text-xs font-mono"
-            />
-          </div>
-          <input
-            type="url"
-            value={openaiBaseUrl}
-            onChange={(e) => setOpenaiBaseUrl(e.target.value)}
-            placeholder="https://api.openai.com/v1"
-            className="w-full rounded-lg border border-stone-200 dark:border-zinc-700 bg-stone-50 dark:bg-zinc-900 px-3 py-2 text-xs font-mono"
-          />
-        </div>
-
-        <div className="flex justify-end">
-          <button
-            type="submit"
-            disabled={saving}
-            className="rounded-lg bg-teal-600 px-5 py-2 text-xs font-semibold text-white hover:bg-teal-700 disabled:opacity-50 transition"
-          >
-            {saving ? "Encrypting & Saving..." : "Encrypt & Save Credentials"}
-          </button>
-        </div>
-      </form>
+        </form>
+      </div>
     </div>
   );
 }

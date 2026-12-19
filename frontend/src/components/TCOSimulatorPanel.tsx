@@ -1,13 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import {
-  AlertTriangle,
-  CheckCircle2,
-  Minus,
-  Plus,
-  RefreshCw,
-} from "lucide-react";
+import { Minus, Plus, RefreshCw } from "lucide-react";
 import {
   Bar,
   BarChart,
@@ -46,7 +40,6 @@ export function TCOSimulatorPanel({
     initialTco.budget_ceiling ? String(Math.round(initialTco.budget_ceiling)) : ""
   );
   const [simulating, setSimulating] = useState(false);
-  const [error, setError] = useState<string | null>(null);
 
   const cur = tco.currency;
   const savingsMin = cur === "IDR" ? 500_000_000 : 50_000;
@@ -61,7 +54,6 @@ export function TCOSimulatorPanel({
     nextBudgetStr: string
   ) => {
     setSimulating(true);
-    setError(null);
     try {
       const parsedBudget =
         nextBudgetStr.trim() === "" ? null : Math.max(0, Number(nextBudgetStr));
@@ -80,8 +72,6 @@ export function TCOSimulatorPanel({
       });
       setTco(updated);
       onTcoUpdated(updated);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to recalculate TCO");
     } finally {
       setSimulating(false);
     }
@@ -97,7 +87,7 @@ export function TCOSimulatorPanel({
   };
 
   const scale = cur === "IDR" ? 1_000_000_000 : 1_000;
-  const unitSuffix = cur === "IDR" ? "M Rp" : "k USD";
+  const unitSuffix = cur === "IDR" ? "Miliar Rp" : "k USD";
   const chartData = [
     {
       period: outputLanguage === "id" ? "Tahun 1" : "Year 1",
@@ -117,321 +107,287 @@ export function TCOSimulatorPanel({
   ];
 
   return (
-    <div className="space-y-5">
-      {/* Executive Financial Strip */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
-        <div className="rounded-xl border border-stone-200 dark:border-zinc-800 bg-white dark:bg-[#12151B] p-4">
-          <div className="text-[11px] font-medium uppercase tracking-wider text-stone-500 dark:text-zinc-400">
-            Net TCO ({tco.contract_months}m · {cur})
+    <div className="divide-y divide-[#E6E4DE] dark:divide-[#1D222B]">
+      {/* Stripe-Style Continuous KPI Metric Strip */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-[#E6E4DE] dark:divide-[#1D222B]">
+        <div className="px-6 py-4">
+          <div className="text-[11px] font-medium text-[#5C6270] dark:text-[#8C95A6]">
+            Net {tco.contract_months}m TCO ({cur})
           </div>
-          <p className="mt-2 text-2xl font-semibold tracking-tight text-stone-900 dark:text-zinc-100 tabular-nums">
+          <div className="mt-1 text-xl font-semibold tracking-tight tabular-nums">
             {formatMoney(tco.net_contract_tco, cur, true)}
-          </p>
-          <p className="mt-1 text-[11px] text-stone-500 dark:text-zinc-400 tabular-nums">
-            CAPEX {formatMoney(tco.total_capex, cur, true)} ·{" "}
-            {formatMoney(tco.total_monthly_opex, cur, true)}/mo
-          </p>
+          </div>
+          <div className="mt-0.5 text-[11px] text-[#5C6270] dark:text-[#8C95A6] tabular-nums">
+            CAPEX {formatMoney(tco.total_capex, cur, true)} · {formatMoney(tco.total_monthly_opex, cur, true)}/mo
+          </div>
         </div>
 
-        <div className="rounded-xl border border-stone-200 dark:border-zinc-800 bg-white dark:bg-[#12151B] p-4">
-          <div className="text-[11px] font-medium uppercase tracking-wider text-stone-500 dark:text-zinc-400">
+        <div className="px-6 py-4">
+          <div className="text-[11px] font-medium text-[#5C6270] dark:text-[#8C95A6]">
             Provider Gross Margin
           </div>
-          <p className="mt-2 text-2xl font-semibold tracking-tight text-teal-700 dark:text-teal-400 tabular-nums">
+          <div className="mt-1 text-xl font-semibold tracking-tight text-teal-700 dark:text-teal-400 tabular-nums">
             {tco.provider_gross_margin_pct.toFixed(1)}%
-          </p>
-          <p className="mt-1 text-[11px] text-stone-500 dark:text-zinc-400 tabular-nums">
-            {formatMoney(tco.provider_gross_margin, cur, true)} gross profit
-          </p>
+          </div>
+          <div className="mt-0.5 text-[11px] text-[#5C6270] dark:text-[#8C95A6] tabular-nums">
+            {formatMoney(tco.provider_gross_margin, cur, true)} profit
+          </div>
         </div>
 
-        <div className="rounded-xl border border-stone-200 dark:border-zinc-800 bg-white dark:bg-[#12151B] p-4">
-          <div className="text-[11px] font-medium uppercase tracking-wider text-stone-500 dark:text-zinc-400">
-            Estimated Client ROI
+        <div className="px-6 py-4">
+          <div className="text-[11px] font-medium text-[#5C6270] dark:text-[#8C95A6]">
+            Client 3-Year ROI
           </div>
-          <p className="mt-2 text-2xl font-semibold tracking-tight text-stone-900 dark:text-zinc-100 tabular-nums">
+          <div className="mt-1 text-xl font-semibold tracking-tight tabular-nums">
             {tco.client_roi_pct.toFixed(1)}%
-          </p>
-          <p className="mt-1 text-[11px] text-stone-500 dark:text-zinc-400 tabular-nums">
-            Payback: {tco.payback_months ? `${tco.payback_months} mo` : "Beyond term"}
-          </p>
+          </div>
+          <div className="mt-0.5 text-[11px] text-[#5C6270] dark:text-[#8C95A6] tabular-nums">
+            Payback {tco.payback_months ? `${tco.payback_months} mo` : "> term"}
+          </div>
         </div>
 
-        <div className="rounded-xl border border-stone-200 dark:border-zinc-800 bg-white dark:bg-[#12151B] p-4">
-          <div className="flex items-center justify-between text-[11px] font-medium uppercase tracking-wider text-stone-500 dark:text-zinc-400">
-            <span>Budget Fit</span>
-            {tco.within_budget === false ? (
-              <AlertTriangle className="h-3.5 w-3.5 text-amber-500" />
-            ) : (
-              <CheckCircle2 className="h-3.5 w-3.5 text-teal-600 dark:text-teal-400" />
-            )}
+        <div className="px-6 py-4">
+          <div className="text-[11px] font-medium text-[#5C6270] dark:text-[#8C95A6]">
+            Budget Ceiling Fit
           </div>
-          <p
-            className={`mt-2 text-lg font-semibold ${
+          <div
+            className={`mt-1 text-base font-semibold ${
               tco.within_budget === false
                 ? "text-amber-600 dark:text-amber-400"
                 : "text-teal-700 dark:text-teal-400"
             }`}
           >
             {tco.budget_ceiling === null
-              ? "No Ceiling"
+              ? "No cap set"
               : tco.within_budget
-              ? "Within Ceiling"
-              : "Above Ceiling"}
-          </p>
-          <p className="mt-1 text-[11px] text-stone-500 dark:text-zinc-400 tabular-nums">
+              ? "Within budget"
+              : "Above ceiling"}
+          </div>
+          <div className="mt-0.5 text-[11px] text-[#5C6270] dark:text-[#8C95A6] tabular-nums">
             {tco.budget_variance !== null
-              ? `Var: ${tco.budget_variance >= 0 ? "+" : ""}${formatMoney(
-                  tco.budget_variance,
-                  cur,
-                  true
-                )}`
-              : "Set client cap below"}
-          </p>
+              ? `${tco.budget_variance >= 0 ? "+" : ""}${formatMoney(tco.budget_variance, cur, true)}`
+              : "Optional cap below"}
+          </div>
         </div>
       </div>
 
-      {/* Deal Levers + Interactive Recharts BarChart */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-        <div className="lg:col-span-5 rounded-xl border border-stone-200 dark:border-zinc-800 bg-white dark:bg-[#12151B] p-5 space-y-4">
+      {/* Stripe-Style 2-Col Levers + Recharts Cashflow */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 divide-y lg:divide-y-0 lg:divide-x divide-[#E6E4DE] dark:divide-[#1D222B]">
+        <div className="lg:col-span-5 px-6 py-5 space-y-4">
           <div className="flex items-center justify-between">
-            <h3 className="text-xs font-semibold uppercase tracking-wider text-stone-700 dark:text-zinc-300">
-              Commercial Levers ({cur})
-            </h3>
+            <h3 className="text-xs font-semibold">Deal Assumptions</h3>
             {simulating && (
               <span className="inline-flex items-center gap-1 text-[11px] text-teal-600 dark:text-teal-400">
-                <RefreshCw className="h-3 w-3 animate-spin" /> Updating
+                <RefreshCw className="h-3 w-3 animate-spin" /> Syncing
               </span>
             )}
           </div>
 
-          {error && (
-            <p className="text-xs text-rose-600 dark:text-rose-400">{error}</p>
-          )}
-
-          <div>
-            <div className="flex justify-between text-xs mb-1">
-              <span className="text-stone-600 dark:text-zinc-400">Discount</span>
-              <span className="font-semibold tabular-nums">
-                {discountPct}% (-{formatMoney(tco.discount_amount, cur, true)})
-              </span>
-            </div>
-            <input
-              type="range"
-              min={0}
-              max={30}
-              step={1}
-              value={discountPct}
-              onChange={(e) => {
-                const v = Number(e.target.value);
-                setDiscountPct(v);
-                void runSimulation(quantities, v, contractMonths, annualSavings, budgetCeiling);
-              }}
-              className="w-full accent-teal-600"
-            />
-          </div>
-
-          <div>
-            <div className="flex justify-between text-xs mb-1">
-              <span className="text-stone-600 dark:text-zinc-400">Contract Term</span>
-              <span className="font-semibold tabular-nums">{contractMonths} months</span>
-            </div>
-            <input
-              type="range"
-              min={12}
-              max={60}
-              step={12}
-              value={contractMonths}
-              onChange={(e) => {
-                const v = Number(e.target.value);
-                setContractMonths(v);
-                void runSimulation(quantities, discountPct, v, annualSavings, budgetCeiling);
-              }}
-              className="w-full accent-teal-600"
-            />
-          </div>
-
-          <div>
-            <div className="flex justify-between text-xs mb-1">
-              <span className="text-stone-600 dark:text-zinc-400">
-                Est. Annual Client Savings
-              </span>
-              <span className="font-semibold tabular-nums">
-                {formatMoney(annualSavings, cur, true)} / yr
-              </span>
-            </div>
-            <input
-              type="range"
-              min={savingsMin}
-              max={savingsMax}
-              step={savingsStep}
-              value={Math.min(savingsMax, Math.max(savingsMin, annualSavings))}
-              onChange={(e) => {
-                const v = Number(e.target.value);
-                setAnnualSavings(v);
-                void runSimulation(quantities, discountPct, contractMonths, v, budgetCeiling);
-              }}
-              className="w-full accent-teal-600"
-            />
-          </div>
-
-          <div>
-            <label className="block text-xs text-stone-600 dark:text-zinc-400 mb-1">
-              Client Budget Ceiling ({cur})
-            </label>
-            <div className="flex gap-2">
+          <div className="space-y-3.5">
+            <div>
+              <div className="flex justify-between text-xs mb-1">
+                <span className="text-[#5C6270] dark:text-[#8C95A6]">Discount</span>
+                <span className="font-mono font-medium tabular-nums">
+                  {discountPct}% (-{formatMoney(tco.discount_amount, cur, true)})
+                </span>
+              </div>
               <input
-                type="number"
-                value={budgetCeiling}
-                onChange={(e) => setBudgetCeiling(e.target.value)}
-                placeholder={cur === "IDR" ? "12000000000" : "750000"}
-                className="flex-1 rounded-lg border border-stone-200 dark:border-zinc-700 bg-stone-50 dark:bg-zinc-900 px-3 py-1.5 text-xs tabular-nums focus:outline-none focus:ring-1 focus:ring-teal-600"
+                type="range"
+                min={0}
+                max={30}
+                step={1}
+                value={discountPct}
+                onChange={(e) => {
+                  const v = Number(e.target.value);
+                  setDiscountPct(v);
+                  void runSimulation(quantities, v, contractMonths, annualSavings, budgetCeiling);
+                }}
+                className="w-full accent-teal-600 h-1.5"
               />
-              <button
-                type="button"
-                onClick={() =>
-                  void runSimulation(
-                    quantities,
-                    discountPct,
-                    contractMonths,
-                    annualSavings,
-                    budgetCeiling
-                  )
-                }
-                className="rounded-lg bg-stone-900 dark:bg-teal-600 px-3 py-1.5 text-xs font-medium text-white hover:opacity-90 transition"
-              >
-                Apply
-              </button>
+            </div>
+
+            <div>
+              <div className="flex justify-between text-xs mb-1">
+                <span className="text-[#5C6270] dark:text-[#8C95A6]">Contract Term</span>
+                <span className="font-mono font-medium tabular-nums">{contractMonths} mo</span>
+              </div>
+              <input
+                type="range"
+                min={12}
+                max={60}
+                step={12}
+                value={contractMonths}
+                onChange={(e) => {
+                  const v = Number(e.target.value);
+                  setContractMonths(v);
+                  void runSimulation(quantities, discountPct, v, annualSavings, budgetCeiling);
+                }}
+                className="w-full accent-teal-600 h-1.5"
+              />
+            </div>
+
+            <div>
+              <div className="flex justify-between text-xs mb-1">
+                <span className="text-[#5C6270] dark:text-[#8C95A6]">Annual Client Savings</span>
+                <span className="font-mono font-medium tabular-nums">
+                  {formatMoney(annualSavings, cur, true)}
+                </span>
+              </div>
+              <input
+                type="range"
+                min={savingsMin}
+                max={savingsMax}
+                step={savingsStep}
+                value={Math.min(savingsMax, Math.max(savingsMin, annualSavings))}
+                onChange={(e) => {
+                  const v = Number(e.target.value);
+                  setAnnualSavings(v);
+                  void runSimulation(quantities, discountPct, contractMonths, v, budgetCeiling);
+                }}
+                className="w-full accent-teal-600 h-1.5"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs text-[#5C6270] dark:text-[#8C95A6] mb-1">
+                Client Budget Ceiling ({cur})
+              </label>
+              <div className="flex gap-2">
+                <input
+                  type="number"
+                  value={budgetCeiling}
+                  onChange={(e) => setBudgetCeiling(e.target.value)}
+                  className="flex-1 rounded-md border border-[#E6E4DE] dark:border-[#1D222B] bg-white dark:bg-[#090B0E] px-2.5 py-1.5 text-xs font-mono tabular-nums focus:outline-none focus:border-teal-600"
+                />
+                <button
+                  type="button"
+                  onClick={() =>
+                    void runSimulation(quantities, discountPct, contractMonths, annualSavings, budgetCeiling)
+                  }
+                  className="rounded-md border border-[#E6E4DE] dark:border-[#1D222B] px-3 py-1.5 text-xs font-medium hover:bg-stone-100 dark:hover:bg-zinc-800 transition"
+                >
+                  Apply
+                </button>
+              </div>
             </div>
           </div>
         </div>
 
-        {/* Recharts Cashflow vs Value Chart */}
-        <div className="lg:col-span-7 rounded-xl border border-stone-200 dark:border-zinc-800 bg-white dark:bg-[#12151B] p-5 flex flex-col justify-between">
+        <div className="lg:col-span-7 px-6 py-5 flex flex-col justify-between">
           <div className="flex items-center justify-between mb-3">
             <div>
-              <h3 className="text-xs font-semibold uppercase tracking-wider text-stone-700 dark:text-zinc-300">
-                3-Year Cashflow vs Annual Value ({unitSuffix})
+              <h3 className="text-xs font-semibold">
+                Cashflow vs Value Projection ({unitSuffix})
               </h3>
-              <p className="text-[11px] text-stone-500 dark:text-zinc-400 mt-0.5">
-                Teal: Client Annual Spend (CAPEX + OPEX) · Slate: Est. Annual Savings
+              <p className="text-[11px] text-[#5C6270] dark:text-[#8C95A6]">
+                Annual client outlay (Teal) vs estimated operational savings (Slate)
               </p>
             </div>
-            <span className="text-xs font-semibold tabular-nums text-teal-700 dark:text-teal-400">
-              Net Value: {formatMoney(tco.contract_client_net_benefit, cur, true)}
+            <span className="font-mono text-xs font-medium text-teal-700 dark:text-teal-400">
+              Net Benefit: {formatMoney(tco.contract_client_net_benefit, cur, true)}
             </span>
           </div>
 
-          <div className="h-56 w-full">
+          <div className="h-52 w-full">
             <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={chartData} barGap={6}>
+              <BarChart data={chartData} barGap={8}>
                 <CartesianGrid
                   strokeDasharray="3 3"
-                  stroke={isDark ? "#232833" : "#e7e5e0"}
+                  stroke={isDark ? "#1D222B" : "#E6E4DE"}
                   vertical={false}
                 />
                 <XAxis
                   dataKey="period"
-                  tick={{ fill: isDark ? "#9aa2b1" : "#525866", fontSize: 11 }}
+                  tick={{ fill: isDark ? "#8C95A6" : "#5C6270", fontSize: 11 }}
                   axisLine={false}
                   tickLine={false}
                 />
                 <YAxis
-                  tick={{ fill: isDark ? "#9aa2b1" : "#525866", fontSize: 11 }}
+                  tick={{ fill: isDark ? "#8C95A6" : "#5C6270", fontSize: 11 }}
                   axisLine={false}
                   tickLine={false}
                 />
                 <Tooltip
                   contentStyle={{
-                    backgroundColor: isDark ? "#12151B" : "#ffffff",
-                    borderColor: isDark ? "#232833" : "#e7e5e0",
-                    borderRadius: "10px",
+                    backgroundColor: isDark ? "#0E1116" : "#FFFFFF",
+                    borderColor: isDark ? "#1D222B" : "#E6E4DE",
+                    borderRadius: "8px",
                     fontSize: "12px",
                   }}
                 />
-                <Bar dataKey="Spend" fill="#0d9488" radius={[5, 5, 0, 0]} />
-                <Bar
-                  dataKey="Savings"
-                  fill={isDark ? "#475569" : "#94a3b8"}
-                  radius={[5, 5, 0, 0]}
-                />
+                <Bar dataKey="Spend" fill="#0D9488" radius={[4, 4, 0, 0]} />
+                <Bar dataKey="Savings" fill={isDark ? "#3F4756" : "#CBD5E1"} radius={[4, 4, 0, 0]} />
               </BarChart>
             </ResponsiveContainer>
           </div>
         </div>
       </div>
 
-      {/* Itemized BOM Table */}
-      <div className="rounded-xl border border-stone-200 dark:border-zinc-800 bg-white dark:bg-[#12151B] overflow-hidden">
-        <div className="px-4 py-3 border-b border-stone-200/80 dark:border-zinc-800 bg-stone-50/70 dark:bg-[#161A22]">
-          <h3 className="text-xs font-semibold uppercase tracking-wider text-stone-600 dark:text-zinc-300">
-            Itemized Bill of Materials & Unit Sizing
-          </h3>
+      {/* Stripe-Style Flat BOM Ledger Table */}
+      <div className="overflow-x-auto">
+        <div className="px-6 py-3 flex items-center justify-between border-b border-[#E6E4DE] dark:border-[#1D222B]">
+          <h3 className="text-xs font-semibold">Bill of Materials Ledger</h3>
+          <span className="text-[11px] text-[#5C6270] dark:text-[#8C95A6]">
+            Adjust quantities to simulate sizing
+          </span>
         </div>
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs">
-            <thead className="border-b border-stone-200 dark:border-zinc-800 text-[11px] uppercase tracking-wider text-stone-500 dark:text-zinc-400">
-              <tr>
-                <th className="px-4 py-2.5">Service SKU</th>
-                <th className="px-4 py-2.5 text-center">Qty</th>
-                <th className="px-4 py-2.5 text-right">One-Time CAPEX</th>
-                <th className="px-4 py-2.5 text-right">Monthly OPEX</th>
-                <th className="px-4 py-2.5 text-right">Term TCO</th>
-                <th className="px-4 py-2.5 text-right">Margin</th>
+        <table className="w-full text-left text-xs">
+          <thead className="border-b border-[#E6E4DE] dark:border-[#1D222B] text-[11px] text-[#5C6270] dark:text-[#8C95A6]">
+            <tr>
+              <th className="px-6 py-2.5 font-medium">Service SKU</th>
+              <th className="px-4 py-2.5 font-medium text-center">Qty</th>
+              <th className="px-4 py-2.5 font-medium text-right">CAPEX</th>
+              <th className="px-4 py-2.5 font-medium text-right">Monthly OPEX</th>
+              <th className="px-4 py-2.5 font-medium text-right">Term TCO</th>
+              <th className="px-6 py-2.5 font-medium text-right">Margin</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-[#E6E4DE]/70 dark:divide-[#1D222B]/80">
+            {tco.line_items.map((item) => (
+              <tr key={item.service_id} className="hover:bg-stone-50/70 dark:hover:bg-white/[0.02]">
+                <td className="px-6 py-3">
+                  <div className="font-medium">{item.name}</div>
+                  <div className="text-[11px] font-mono text-[#5C6270] dark:text-[#8C95A6]">
+                    {item.service_id} · {item.unit}
+                  </div>
+                </td>
+                <td className="px-4 py-3 text-center">
+                  <div className="inline-flex items-center gap-1 rounded border border-[#E6E4DE] dark:border-[#1D222B] px-1 py-0.5">
+                    <button
+                      type="button"
+                      onClick={() => adjustQty(item.service_id, -1)}
+                      className="p-0.5 text-[#5C6270] hover:text-[#111315] dark:hover:text-white"
+                    >
+                      <Minus className="h-3 w-3" />
+                    </button>
+                    <span className="w-6 text-center font-mono font-medium tabular-nums">
+                      {quantities[item.service_id] ?? item.quantity}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => adjustQty(item.service_id, 1)}
+                      className="p-0.5 text-[#5C6270] hover:text-[#111315] dark:hover:text-white"
+                    >
+                      <Plus className="h-3 w-3" />
+                    </button>
+                  </div>
+                </td>
+                <td className="px-4 py-3 text-right font-mono tabular-nums text-[#5C6270] dark:text-[#8C95A6]">
+                  {formatMoney(item.one_time_capex, cur, true)}
+                </td>
+                <td className="px-4 py-3 text-right font-mono tabular-nums text-[#5C6270] dark:text-[#8C95A6]">
+                  {formatMoney(item.monthly_opex, cur, true)}
+                </td>
+                <td className="px-4 py-3 text-right font-mono font-semibold tabular-nums">
+                  {formatMoney(item.contract_tco, cur, true)}
+                </td>
+                <td className="px-6 py-3 text-right font-mono font-medium tabular-nums text-teal-700 dark:text-teal-400">
+                  {item.gross_margin_pct.toFixed(1)}%
+                </td>
               </tr>
-            </thead>
-            <tbody className="divide-y divide-stone-100 dark:divide-zinc-800/80">
-              {tco.line_items.map((item) => (
-                <tr
-                  key={item.service_id}
-                  className="hover:bg-stone-50/60 dark:hover:bg-zinc-800/30"
-                >
-                  <td className="px-4 py-3">
-                    <div className="font-medium text-stone-900 dark:text-zinc-100">
-                      {item.name}
-                    </div>
-                    <div className="text-[11px] text-stone-500 dark:text-zinc-400">
-                      <code className="font-mono">{item.service_id}</code> · {item.unit}
-                    </div>
-                  </td>
-                  <td className="px-4 py-3 text-center">
-                    <div className="inline-flex items-center gap-1.5 rounded-md border border-stone-200 dark:border-zinc-700 bg-stone-50 dark:bg-zinc-900 px-1.5 py-0.5">
-                      <button
-                        type="button"
-                        onClick={() => adjustQty(item.service_id, -1)}
-                        className="p-0.5 text-stone-500 hover:text-stone-900 dark:hover:text-white"
-                      >
-                        <Minus className="h-3 w-3" />
-                      </button>
-                      <span className="w-6 text-center font-semibold tabular-nums">
-                        {quantities[item.service_id] ?? item.quantity}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => adjustQty(item.service_id, 1)}
-                        className="p-0.5 text-stone-500 hover:text-stone-900 dark:hover:text-white"
-                      >
-                        <Plus className="h-3 w-3" />
-                      </button>
-                    </div>
-                  </td>
-                  <td className="px-4 py-3 text-right tabular-nums text-stone-600 dark:text-zinc-300">
-                    {formatMoney(item.one_time_capex, cur, true)}
-                  </td>
-                  <td className="px-4 py-3 text-right tabular-nums text-stone-600 dark:text-zinc-300">
-                    {formatMoney(item.monthly_opex, cur, true)}
-                  </td>
-                  <td className="px-4 py-3 text-right font-semibold tabular-nums">
-                    {formatMoney(item.contract_tco, cur, true)}
-                  </td>
-                  <td className="px-4 py-3 text-right font-semibold tabular-nums text-teal-700 dark:text-teal-400">
-                    {item.gross_margin_pct.toFixed(1)}%
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+            ))}
+          </tbody>
+        </table>
       </div>
     </div>
   );

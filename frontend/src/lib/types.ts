@@ -209,3 +209,19 @@ export interface AuthSession {
   accessToken?: string;
   authType: "supabase" | "local_workspace";
 }
+
+export interface ProjectRecord {
+  id: string;
+  user_id: string;
+  title: string;
+  client_label: string;
+  input_type: "kak" | "tor" | "email_thread" | "rfp" | string;
+  output_language: OutputLanguage;
+  currency: CurrencyCode;
+  brief_text: string;
+  sources: IngestedSourceSummary[];
+  blueprint: SolutionBlueprintResponse | null;
+  net_tco: number | null;
+  created_at: string;
+  updated_at: string;
+}

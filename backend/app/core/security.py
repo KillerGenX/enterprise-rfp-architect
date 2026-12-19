@@ -1,13 +1,4 @@
-"""Multi-User JWT Authentication & AES-256 (Fernet) Encrypted BYOK Credential Vault.
-
-Security Model:
-- Public visitors can only operate under the isolated 'demo-public' workspace.
-- Authenticated users present a Supabase Bearer JWT verified via HS256 (or a local
-  multi-user session header in dev mode when SUPABASE_JWT_SECRET is unset).
-- BYOK API keys (Gemini, OpenAI, Custom LLM Endpoint) are encrypted at rest with
-  Fernet (AES-128-CBC + HMAC-SHA256) derived from VAULT_MASTER_KEY and are NEVER
-  returned in plaintext to the browser.
-"""
+"""Multi-User Supabase Auth Verification & AES-256 (Fernet) Encrypted BYOK Credential Vault."""
 
 from __future__ import annotations
 
@@ -15,11 +6,13 @@ import base64
 import hashlib
 import json
 import sqlite3
+import time
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Literal
 
+import httpx
 import jwt
 from cryptography.fernet import Fernet
 from fastapi import Header, HTTPException
@@ -34,6 +27,10 @@ class AuthenticatedUser:
     is_authenticated: bool
 
 
+# Short-lived in-memory cache for validated Supabase access tokens (60s TTL)
+_TOKEN_CACHE: dict[str, tuple[float, AuthenticatedUser]] = {}
+
+
 def _get_fernet(settings: Settings) -> Fernet:
     raw_secret = settings.vault_master_key or "enterprise-rfp-local-dev-master-key-change-in-prod"
     digest = hashlib.sha256(raw_secret.encode("utf-8")).digest()
@@ -41,7 +38,6 @@ def _get_fernet(settings: Settings) -> Fernet:
 
 
 def mask_secret(secret: str) -> str:
-    """Return a non-reversible masked preview (e.g., 'AIza••••8xQ2') for UI display."""
     s = secret.strip()
     if not s:
         return ""
@@ -50,15 +46,47 @@ def mask_secret(secret: str) -> str:
     return f"{s[:4]}••••{s[-4:]}"
 
 
-def resolve_user(
+async def resolve_user(
     authorization: str | None = Header(default=None),
     x_workspace_user: str | None = Header(default=None),
 ) -> AuthenticatedUser:
-    """Resolve current user identity from Supabase JWT (strict in prod) or local dev header."""
+    """Verify Supabase Bearer JWT via Supabase Auth /auth/v1/user (supports ES256 & HS256)."""
     settings = get_settings()
 
     if authorization and authorization.lower().startswith("bearer "):
         token = authorization.split(" ", 1)[1].strip()
+        now = time.time()
+        cached = _TOKEN_CACHE.get(token)
+        if cached and cached[0] > now:
+            return cached[1]
+
+        # 1. Preferred: Live cryptographic verification against Supabase Auth API
+        if settings.supabase_url and settings.supabase_publishable_key:
+            auth_url = f"{settings.supabase_url.rstrip('/')}/auth/v1/user"
+            try:
+                async with httpx.AsyncClient(timeout=10.0) as client:
+                    resp = await client.get(
+                        auth_url,
+                        headers={
+                            "apikey": settings.supabase_publishable_key,
+                            "Authorization": f"Bearer {token}",
+                        },
+                    )
+                if resp.status_code == 200:
+                    data = resp.json()
+                    uid = str(data.get("id") or "")
+                    email = str(data.get("email") or "supabase-user")
+                    if uid:
+                        user = AuthenticatedUser(user_id=uid, email=email, is_authenticated=True)
+                        _TOKEN_CACHE[token] = (now + 60.0, user)
+                        return user
+                raise HTTPException(status_code=401, detail="Invalid or expired Supabase session token.")
+            except HTTPException:
+                raise
+            except Exception as exc:
+                raise HTTPException(status_code=502, detail=f"Supabase Auth verification unreachable: {exc}") from exc
+
+        # 2. Fallback: Local HS256 JWT Secret verification
         if settings.supabase_jwt_secret:
             try:
                 claims = jwt.decode(
@@ -68,27 +96,15 @@ def resolve_user(
                     options={"verify_aud": False},
                 )
                 sub = str(claims.get("sub") or "")
-                email = str(claims.get("email") or "authenticated-user")
                 if not sub:
-                    raise HTTPException(status_code=401, detail="Invalid Supabase JWT: missing subject.")
-                return AuthenticatedUser(user_id=sub, email=email, is_authenticated=True)
+                    raise HTTPException(status_code=401, detail="JWT missing subject.")
+                return AuthenticatedUser(user_id=sub, email=str(claims.get("email") or "user"), is_authenticated=True)
             except jwt.PyJWTError as exc:
-                raise HTTPException(status_code=401, detail=f"Invalid or expired JWT: {exc}") from exc
-        else:
-            # When Supabase JWT secret is not configured (local/portfolio mode), decode unverified claims safely
-            try:
-                claims = jwt.decode(token, options={"verify_signature": False})
-                sub = str(claims.get("sub") or "")
-                if sub:
-                    return AuthenticatedUser(
-                        user_id=sub,
-                        email=str(claims.get("email") or "supabase-user"),
-                        is_authenticated=True,
-                    )
-            except jwt.PyJWTError as exc:
-                raise HTTPException(status_code=401, detail=f"Malformed Bearer token: {exc}") from exc
+                raise HTTPException(status_code=401, detail=f"Invalid JWT: {exc}") from exc
 
-    # Local multi-user testing header (disabled automatically whenever SUPABASE_JWT_SECRET is enforced)
+        raise HTTPException(status_code=401, detail="Server Supabase Auth verification not configured.")
+
+    # Local dev/CI multi-user testing header (used in pytest or local dev when not logged in via Supabase)
     if x_workspace_user and not settings.supabase_jwt_secret:
         clean_uid = "".join(ch for ch in x_workspace_user.strip() if ch.isalnum() or ch in "-_@.")[:64]
         if clean_uid:
@@ -98,7 +114,7 @@ def resolve_user(
 
 
 class CredentialVault:
-    """Per-user encrypted storage for BYOK LLM & Embedding credentials."""
+    """Per-user AES-256 Fernet encrypted storage for BYOK LLM & Embedding keys."""
 
     def __init__(self, db_path: Path | None = None, settings: Settings | None = None) -> None:
         self.settings = settings or get_settings()
@@ -137,7 +153,6 @@ class CredentialVault:
         gemini_model: str | None = None,
         openai_model: str | None = None,
     ) -> dict[str, str | bool]:
-        """Encrypt and persist per-user BYOK credentials (preserves existing keys if omitted)."""
         existing = self.get_decrypted_credentials(user_id)
         payload = {
             "gemini_api_key": gemini_api_key.strip() if gemini_api_key is not None else existing.get("gemini_api_key", ""),
@@ -168,7 +183,6 @@ class CredentialVault:
         return self.get_masked_summary(user_id)
 
     def get_decrypted_credentials(self, user_id: str) -> dict[str, str]:
-        """Internal backend-only decryption for live LLM / embedding calls."""
         with self._connect() as conn:
             row = conn.execute(
                 "SELECT encrypted_blob, default_provider, embedding_mode FROM user_credentials WHERE user_id = ?",
@@ -190,7 +204,6 @@ class CredentialVault:
         return decrypted
 
     def get_masked_summary(self, user_id: str) -> dict[str, str | bool]:
-        """Return safe masked credential metadata for the Settings UI (zero plaintext leak)."""
         creds = self.get_decrypted_credentials(user_id)
         return {
             "user_id": user_id,

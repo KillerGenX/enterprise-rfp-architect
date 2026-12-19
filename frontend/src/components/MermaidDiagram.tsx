@@ -28,15 +28,15 @@ export function MermaidDiagram({ chart, isDark = false }: MermaidDiagramProps) {
           securityLevel: "strict",
           themeVariables: isDark
             ? {
-                primaryColor: "#16202a",
-                primaryTextColor: "#f4f4f6",
+                primaryColor: "#131922",
+                primaryTextColor: "#f2f3f5",
                 primaryBorderColor: "#14b8a6",
-                lineColor: "#64748b",
-                secondaryColor: "#12151b",
-                tertiaryColor: "#181c24",
-                clusterBkg: "#0f1318",
-                clusterBorder: "#232833",
-                fontFamily: "ui-sans-serif, system-ui, sans-serif",
+                lineColor: "#525b6e",
+                secondaryColor: "#0e1116",
+                tertiaryColor: "#141820",
+                clusterBkg: "#0b0d12",
+                clusterBorder: "#1d222b",
+                fontFamily: "var(--font-sans), ui-sans-serif, system-ui, sans-serif",
               }
             : {
                 primaryColor: "#f0fdfa",
@@ -46,17 +46,13 @@ export function MermaidDiagram({ chart, isDark = false }: MermaidDiagramProps) {
                 secondaryColor: "#ffffff",
                 tertiaryColor: "#faf9f6",
                 clusterBkg: "#faf9f6",
-                clusterBorder: "#e7e5e0",
-                fontFamily: "ui-sans-serif, system-ui, sans-serif",
+                clusterBorder: "#e6e4de",
+                fontFamily: "var(--font-sans), ui-sans-serif, system-ui, sans-serif",
               },
-          flowchart: {
-            curve: "basis",
-            padding: 16,
-            useMaxWidth: true,
-          },
+          flowchart: { curve: "basis", padding: 18, useMaxWidth: true },
         });
         const { svg: renderedSvg } = await mermaid.render(
-          `arch-${uniqueId}-${isDark ? "d" : "l"}`,
+          `topo-${uniqueId}-${isDark ? "d" : "l"}`,
           chart
         );
         if (!cancelled) setSvg(renderedSvg);
@@ -77,31 +73,31 @@ export function MermaidDiagram({ chart, isDark = false }: MermaidDiagramProps) {
     try {
       await navigator.clipboard.writeText(chart);
       setCopied(true);
-      setTimeout(() => setCopied(false), 1800);
+      setTimeout(() => setCopied(false), 1500);
     } catch {
       // ignore
     }
   };
 
   return (
-    <div className="rounded-xl border border-stone-200 dark:border-zinc-800 bg-white dark:bg-[#12151B] overflow-hidden">
-      <div className="flex items-center justify-between px-4 py-2.5 border-b border-stone-200/80 dark:border-zinc-800 bg-stone-50/70 dark:bg-[#161A22]">
-        <span className="text-[11px] font-semibold uppercase tracking-wider text-stone-500 dark:text-zinc-400">
-          Reference Topology (Mermaid)
+    <div className="border border-[#E6E4DE] dark:border-[#1D222B] rounded-lg bg-white dark:bg-[#0E1116] overflow-hidden">
+      <div className="flex items-center justify-between px-4 py-2 border-b border-[#E6E4DE] dark:border-[#1D222B]">
+        <span className="text-[11px] font-medium text-[#5C6270] dark:text-[#8C95A6]">
+          System Topology · Mermaid
         </span>
-        <div className="flex items-center gap-1.5">
+        <div className="flex items-center gap-3 text-[11px]">
           <button
             type="button"
             onClick={() => setShowSource((p) => !p)}
-            className="inline-flex items-center gap-1.5 rounded-md border border-stone-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-2.5 py-1 text-[11px] font-medium text-stone-700 dark:text-zinc-300 hover:bg-stone-50 dark:hover:bg-zinc-800 transition"
+            className="inline-flex items-center gap-1 text-[#5C6270] dark:text-[#8C95A6] hover:text-[#111315] dark:hover:text-white transition"
           >
             <Code2 className="h-3.5 w-3.5" />
-            {showSource ? "Diagram" : "Source"}
+            {showSource ? "Diagram" : "Code"}
           </button>
           <button
             type="button"
             onClick={handleCopy}
-            className="inline-flex items-center gap-1.5 rounded-md border border-stone-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-2.5 py-1 text-[11px] font-medium text-stone-700 dark:text-zinc-300 hover:bg-stone-50 dark:hover:bg-zinc-800 transition"
+            className="inline-flex items-center gap-1 text-[#5C6270] dark:text-[#8C95A6] hover:text-[#111315] dark:hover:text-white transition"
           >
             {copied ? (
               <>
@@ -119,22 +115,19 @@ export function MermaidDiagram({ chart, isDark = false }: MermaidDiagramProps) {
       </div>
 
       {showSource || error ? (
-        <div className="p-4 bg-zinc-950 text-zinc-200 overflow-x-auto">
-          {error && <p className="text-xs text-amber-400 mb-2">{error}</p>}
-          <pre className="text-xs font-mono leading-relaxed whitespace-pre">
-            {chart}
-          </pre>
-        </div>
+        <pre className="p-4 text-[11px] font-mono leading-relaxed bg-[#090B0E] text-zinc-300 overflow-x-auto">
+          {chart}
+        </pre>
       ) : (
-        <div className="p-6 overflow-x-auto flex justify-center min-h-[210px] items-center">
+        <div className="p-6 overflow-x-auto flex justify-center items-center min-h-[220px]">
           {svg ? (
             <div
               className="w-full flex justify-center [&_svg]:max-w-full [&_svg]:h-auto"
               dangerouslySetInnerHTML={{ __html: svg }}
             />
           ) : (
-            <span className="text-xs text-stone-400 dark:text-zinc-500">
-              Rendering architecture topology...
+            <span className="text-xs text-[#5C6270] dark:text-[#8C95A6]">
+              Rendering topology...
             </span>
           )}
         </div>

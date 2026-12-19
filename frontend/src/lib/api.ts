@@ -6,6 +6,8 @@ import type {
   KBCitationHit,
   KBDocumentSummary,
   MaskedCredentialsResponse,
+  OutputLanguage,
+  ProjectRecord,
   SampleRFPSummary,
   SolutionBlueprintResponse,
   TCOBreakdown,
@@ -227,4 +229,67 @@ export async function clearCredentials(
 
 export function getApiBaseUrl(): string {
   return API_BASE;
+}
+
+// --- Persistent Per-Project Thread History (v3.0) ---
+
+export async function listProjects(
+  session: AuthSession | null
+): Promise<ProjectRecord[]> {
+  const res = await fetch(`${API_BASE}/api/v1/projects`, {
+    headers: authHeaders(session),
+    cache: "no-store",
+  });
+  return handleJson<ProjectRecord[]>(res);
+}
+
+export async function createProject(
+  payload: {
+    title: string;
+    client_label?: string;
+    input_type: "kak" | "tor" | "email_thread" | "rfp";
+    output_language: OutputLanguage;
+    currency: CurrencyCode;
+    brief_text?: string;
+  },
+  session: AuthSession | null
+): Promise<ProjectRecord> {
+  const res = await fetch(`${API_BASE}/api/v1/projects`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...authHeaders(session) },
+    body: JSON.stringify(payload),
+  });
+  return handleJson<ProjectRecord>(res);
+}
+
+export async function updateProject(
+  projectId: string,
+  payload: {
+    title?: string;
+    client_label?: string;
+    output_language?: OutputLanguage;
+    currency?: CurrencyCode;
+    brief_text?: string;
+    sources?: ProjectRecord["sources"];
+    blueprint?: SolutionBlueprintResponse | null;
+  },
+  session: AuthSession | null
+): Promise<ProjectRecord> {
+  const res = await fetch(`${API_BASE}/api/v1/projects/${projectId}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json", ...authHeaders(session) },
+    body: JSON.stringify(payload),
+  });
+  return handleJson<ProjectRecord>(res);
+}
+
+export async function deleteProject(
+  projectId: string,
+  session: AuthSession | null
+): Promise<void> {
+  const res = await fetch(`${API_BASE}/api/v1/projects/${projectId}`, {
+    method: "DELETE",
+    headers: authHeaders(session),
+  });
+  if (!res.ok) throw new Error(`Delete project failed (HTTP ${res.status})`);
 }
