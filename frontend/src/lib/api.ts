@@ -1,5 +1,11 @@
 import type {
   AnalyzeRFPRequest,
+  AuthSession,
+  CurrencyCode,
+  IngestResponse,
+  KBCitationHit,
+  KBDocumentSummary,
+  MaskedCredentialsResponse,
   SampleRFPSummary,
   SolutionBlueprintResponse,
   TCOBreakdown,
@@ -9,34 +15,87 @@ import type {
 const API_BASE =
   process.env.NEXT_PUBLIC_API_URL?.replace(/\/$/, "") || "http://localhost:8000";
 
-async function handleResponse<T>(res: Response): Promise<T> {
+function authHeaders(session: AuthSession | null): Record<string, string> {
+  if (!session) return {};
+  if (session.authType === "supabase" && session.accessToken) {
+    return { Authorization: `Bearer ${session.accessToken}` };
+  }
+  return { "X-Workspace-User": session.userId };
+}
+
+async function handleJson<T>(res: Response): Promise<T> {
   if (!res.ok) {
     let detail = `HTTP ${res.status}`;
     try {
       const err = await res.json();
       detail = err.detail || detail;
     } catch {
-      // ignore non-json errors
+      // ignore non-json
     }
     throw new Error(detail);
   }
   return res.json() as Promise<T>;
 }
 
+export function formatMoney(
+  amount: number,
+  currency: CurrencyCode = "IDR",
+  compact = false
+): string {
+  const sign = amount < 0 ? "-" : "";
+  const abs = Math.abs(amount);
+  if (currency === "IDR") {
+    if (compact) {
+      if (abs >= 1_000_000_000) {
+        return `${sign}Rp ${(abs / 1_000_000_000).toLocaleString("id-ID", {
+          maximumFractionDigits: 2,
+        })} M`;
+      }
+      if (abs >= 1_000_000) {
+        return `${sign}Rp ${(abs / 1_000_000).toLocaleString("id-ID", {
+          maximumFractionDigits: 1,
+        })} Jt`;
+      }
+    }
+    return `${sign}Rp ${Math.round(abs).toLocaleString("id-ID")}`;
+  }
+  if (compact && abs >= 1_000_000) {
+    return `${sign}$${(abs / 1_000_000).toFixed(2)}M`;
+  }
+  return `${sign}$${Math.round(abs).toLocaleString("en-US")}`;
+}
+
 export async function fetchSampleRFPs(): Promise<SampleRFPSummary[]> {
   const res = await fetch(`${API_BASE}/api/v1/samples`, { cache: "no-store" });
-  return handleResponse<SampleRFPSummary[]>(res);
+  return handleJson<SampleRFPSummary[]>(res);
+}
+
+export async function ingestDocuments(
+  pastedText: string,
+  files: File[]
+): Promise<IngestResponse> {
+  const fd = new FormData();
+  fd.append("pasted_text", pastedText);
+  for (const f of files) {
+    fd.append("files", f);
+  }
+  const res = await fetch(`${API_BASE}/api/v1/ingest`, {
+    method: "POST",
+    body: fd,
+  });
+  return handleJson<IngestResponse>(res);
 }
 
 export async function analyzeRFP(
-  payload: AnalyzeRFPRequest
+  payload: AnalyzeRFPRequest,
+  session: AuthSession | null
 ): Promise<SolutionBlueprintResponse> {
   const res = await fetch(`${API_BASE}/api/v1/analyze`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", ...authHeaders(session) },
     body: JSON.stringify(payload),
   });
-  return handleResponse<SolutionBlueprintResponse>(res);
+  return handleJson<SolutionBlueprintResponse>(res);
 }
 
 export async function simulateTCO(
@@ -47,21 +106,123 @@ export async function simulateTCO(
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
   });
-  return handleResponse<TCOBreakdown>(res);
+  return handleJson<TCOBreakdown>(res);
 }
 
-export async function exportBlueprintMarkdown(
-  blueprint: SolutionBlueprintResponse
-): Promise<string> {
-  const res = await fetch(`${API_BASE}/api/v1/export/markdown`, {
+export async function exportDeliverable(
+  blueprint: SolutionBlueprintResponse,
+  format: "pptx" | "pdf" | "xlsx" | "markdown"
+): Promise<{ blob: Blob; filename: string }> {
+  const res = await fetch(`${API_BASE}/api/v1/export/${format}`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(blueprint),
   });
   if (!res.ok) {
-    throw new Error(`Export failed (HTTP ${res.status})`);
+    throw new Error(`Export ${format.toUpperCase()} failed (HTTP ${res.status})`);
   }
-  return res.text();
+  const blob = await res.blob();
+  const ext = format === "markdown" ? "md" : format;
+  return {
+    blob,
+    filename: `${blueprint.blueprint_id.toLowerCase()}-proposal.${ext}`,
+  };
+}
+
+// --- Dynamic Knowledge Base (RAG Studio) ---
+
+export async function listKBDocuments(
+  session: AuthSession | null
+): Promise<KBDocumentSummary[]> {
+  const res = await fetch(`${API_BASE}/api/v1/kb/documents`, {
+    headers: authHeaders(session),
+    cache: "no-store",
+  });
+  return handleJson<KBDocumentSummary[]>(res);
+}
+
+export async function uploadKBDocument(
+  file: File,
+  embeddingMode: "local_free" | "byok_api",
+  apiProvider: "gemini" | "openai",
+  session: AuthSession | null
+): Promise<KBDocumentSummary> {
+  const fd = new FormData();
+  fd.append("file", file);
+  fd.append("embedding_mode", embeddingMode);
+  fd.append("api_provider", apiProvider);
+  const res = await fetch(`${API_BASE}/api/v1/kb/documents`, {
+    method: "POST",
+    headers: authHeaders(session),
+    body: fd,
+  });
+  return handleJson<KBDocumentSummary>(res);
+}
+
+export async function deleteKBDocument(
+  docId: string,
+  session: AuthSession | null
+): Promise<void> {
+  const res = await fetch(`${API_BASE}/api/v1/kb/documents/${docId}`, {
+    method: "DELETE",
+    headers: authHeaders(session),
+  });
+  if (!res.ok) throw new Error(`Delete failed (HTTP ${res.status})`);
+}
+
+export async function searchKBDocuments(
+  query: string,
+  session: AuthSession | null,
+  topK = 5
+): Promise<KBCitationHit[]> {
+  const res = await fetch(`${API_BASE}/api/v1/kb/search`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...authHeaders(session) },
+    body: JSON.stringify({ query, top_k: topK }),
+  });
+  return handleJson<KBCitationHit[]>(res);
+}
+
+// --- Multi-User Encrypted BYOK Credential Vault ---
+
+export async function fetchCredentials(
+  session: AuthSession | null
+): Promise<MaskedCredentialsResponse> {
+  const res = await fetch(`${API_BASE}/api/v1/credentials`, {
+    headers: authHeaders(session),
+    cache: "no-store",
+  });
+  return handleJson<MaskedCredentialsResponse>(res);
+}
+
+export async function saveCredentials(
+  payload: {
+    default_provider: "gemini" | "openai";
+    embedding_mode: "local_free" | "byok_api";
+    gemini_api_key?: string;
+    openai_api_key?: string;
+    openai_base_url?: string;
+    gemini_model?: string;
+    openai_model?: string;
+  },
+  session: AuthSession | null
+): Promise<MaskedCredentialsResponse> {
+  const res = await fetch(`${API_BASE}/api/v1/credentials`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json", ...authHeaders(session) },
+    body: JSON.stringify(payload),
+  });
+  return handleJson<MaskedCredentialsResponse>(res);
+}
+
+export async function clearCredentials(
+  session: AuthSession | null
+): Promise<void> {
+  const res = await fetch(`${API_BASE}/api/v1/credentials`, {
+    method: "DELETE",
+    headers: authHeaders(session),
+  });
+  if (!res.ok) throw new Error(`Clear failed (HTTP ${res.status})`);
 }
 
 export function getApiBaseUrl(): string {

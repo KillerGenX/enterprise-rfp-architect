@@ -3,24 +3,26 @@
 import { useState } from "react";
 import { Lock, X } from "lucide-react";
 import { getSupabaseClient, isSupabaseConfigured } from "@/lib/supabase";
+import type { AuthSession } from "@/lib/types";
 
 interface AuthModalProps {
   open: boolean;
   onClose: () => void;
-  onAuthenticated: (email: string, userId: string) => void;
+  onAuthenticated: (session: AuthSession) => void;
 }
 
 export function AuthModal({ open, onClose, onAuthenticated }: AuthModalProps) {
   const [isSignUp, setIsSignUp] = useState(false);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [localWorkspaceId, setLocalWorkspaceId] = useState("architect@enterprise.id");
   const [loading, setLoading] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   if (!open) return null;
 
-  const handleSubmit = async (e: React.FormEvent) => {
+  const handleSupabaseSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const client = getSupabaseClient();
     if (!client) return;
@@ -36,7 +38,12 @@ export function AuthModal({ open, onClose, onAuthenticated }: AuthModalProps) {
         });
         if (signUpErr) throw signUpErr;
         if (data.user && data.session) {
-          onAuthenticated(data.user.email || email, data.user.id);
+          onAuthenticated({
+            userId: data.user.id,
+            email: data.user.email || email,
+            accessToken: data.session.access_token,
+            authType: "supabase",
+          });
           onClose();
         } else {
           setMessage("Check your inbox to confirm your Supabase account, then sign in.");
@@ -47,8 +54,13 @@ export function AuthModal({ open, onClose, onAuthenticated }: AuthModalProps) {
           password,
         });
         if (signInErr) throw signInErr;
-        if (data.user) {
-          onAuthenticated(data.user.email || email, data.user.id);
+        if (data.user && data.session) {
+          onAuthenticated({
+            userId: data.user.id,
+            email: data.user.email || email,
+            accessToken: data.session.access_token,
+            authType: "supabase",
+          });
           onClose();
         }
       }
@@ -59,70 +71,52 @@ export function AuthModal({ open, onClose, onAuthenticated }: AuthModalProps) {
     }
   };
 
+  const handleLocalWorkspaceSignIn = (e: React.FormEvent) => {
+    e.preventDefault();
+    const clean = localWorkspaceId.trim();
+    if (!clean) return;
+    onAuthenticated({
+      userId: clean,
+      email: clean,
+      authType: "local_workspace",
+    });
+    onClose();
+  };
+
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-xs p-4">
-      <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white shadow-2xl overflow-hidden">
-        <div className="flex items-center justify-between px-6 py-4 bg-slate-950 text-white">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4">
+      <div className="w-full max-w-md rounded-2xl border border-stone-200 dark:border-zinc-800 bg-white dark:bg-[#12151B] shadow-2xl overflow-hidden">
+        <div className="flex items-center justify-between px-5 py-3.5 border-b border-stone-200 dark:border-zinc-800">
           <div className="flex items-center gap-2">
-            <Lock className="h-4 w-4 text-emerald-400" />
+            <Lock className="h-4 w-4 text-teal-600 dark:text-teal-400" />
             <h2 className="text-sm font-semibold">
-              Supabase Architect Workspace Auth
+              Multi-User Workspace Sign In
             </h2>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="text-slate-400 hover:text-white"
-            aria-label="Close authentication modal"
+            className="text-stone-400 hover:text-stone-700 dark:hover:text-zinc-200"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
 
-        <div className="p-6">
-          {!isSupabaseConfigured ? (
-            <div className="space-y-3 text-sm text-slate-600">
-              <p className="font-medium text-slate-900">
-                Supabase environment variables are not configured yet.
-              </p>
-              <p className="text-xs leading-relaxed">
-                Public Demo Mode works with zero setup! To enable private sign-in and
-                Row Level Security (RLS) blueprint persistence, add{" "}
-                <code className="bg-slate-100 px-1 py-0.5 rounded">
-                  NEXT_PUBLIC_SUPABASE_URL
-                </code>{" "}
-                and{" "}
-                <code className="bg-slate-100 px-1 py-0.5 rounded">
-                  NEXT_PUBLIC_SUPABASE_ANON_KEY
-                </code>{" "}
-                to your environment and run{" "}
-                <code className="bg-slate-100 px-1 py-0.5 rounded">
-                  docs/supabase_schema.sql
-                </code>
-                .
-              </p>
-              <button
-                type="button"
-                onClick={onClose}
-                className="w-full rounded-lg bg-slate-900 py-2 text-xs font-semibold text-white hover:bg-slate-800"
-              >
-                Continue in Demo Mode
-              </button>
-            </div>
-          ) : (
-            <form onSubmit={handleSubmit} className="space-y-4">
+        <div className="p-5">
+          {isSupabaseConfigured ? (
+            <form onSubmit={handleSupabaseSubmit} className="space-y-3.5">
               {error && (
-                <div className="rounded-lg bg-rose-50 border border-rose-200 px-3 py-2 text-xs text-rose-700">
+                <div className="rounded-lg bg-rose-50 dark:bg-rose-950/40 px-3 py-2 text-xs text-rose-700 dark:text-rose-300">
                   {error}
                 </div>
               )}
               {message && (
-                <div className="rounded-lg bg-emerald-50 border border-emerald-200 px-3 py-2 text-xs text-emerald-700">
+                <div className="rounded-lg bg-teal-50 dark:bg-teal-950/40 px-3 py-2 text-xs text-teal-800 dark:text-teal-300">
                   {message}
                 </div>
               )}
               <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">
+                <label className="block text-xs font-medium text-stone-600 dark:text-zinc-400 mb-1">
                   Work Email
                 </label>
                 <input
@@ -130,12 +124,12 @@ export function AuthModal({ open, onClose, onAuthenticated }: AuthModalProps) {
                   required
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                  placeholder="architect@enterprise.com"
+                  className="w-full rounded-lg border border-stone-200 dark:border-zinc-700 bg-stone-50 dark:bg-zinc-900 px-3 py-2 text-xs"
+                  placeholder="architect@enterprise.id"
                 />
               </div>
               <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">
+                <label className="block text-xs font-medium text-stone-600 dark:text-zinc-400 mb-1">
                   Password
                 </label>
                 <input
@@ -144,29 +138,57 @@ export function AuthModal({ open, onClose, onAuthenticated }: AuthModalProps) {
                   minLength={6}
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  className="w-full rounded-lg border border-stone-200 dark:border-zinc-700 bg-stone-50 dark:bg-zinc-900 px-3 py-2 text-xs"
                   placeholder="••••••••"
                 />
               </div>
               <button
                 type="submit"
                 disabled={loading}
-                className="w-full rounded-lg bg-indigo-600 py-2.5 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-50 transition"
+                className="w-full rounded-lg bg-teal-600 py-2 text-xs font-semibold text-white hover:bg-teal-700 disabled:opacity-50"
               >
                 {loading
                   ? "Authenticating..."
                   : isSignUp
-                  ? "Create Private Account"
-                  : "Sign In to Live Workspace"}
+                  ? "Create Private Account (Supabase)"
+                  : "Sign In with Supabase"}
               </button>
               <button
                 type="button"
                 onClick={() => setIsSignUp((p) => !p)}
-                className="w-full text-center text-xs text-slate-500 hover:text-slate-900"
+                className="w-full text-center text-xs text-stone-500 dark:text-zinc-400 hover:underline"
               >
                 {isSignUp
                   ? "Already have an account? Sign in"
-                  : "First time here? Create an account"}
+                  : "Need an account? Sign up"}
+              </button>
+            </form>
+          ) : (
+            <form onSubmit={handleLocalWorkspaceSignIn} className="space-y-4">
+              <p className="text-xs text-stone-600 dark:text-zinc-400 leading-relaxed">
+                Supabase env vars are not set yet, so you can sign in to a{" "}
+                <span className="font-semibold text-stone-900 dark:text-zinc-100">
+                  Local Isolated Multi-User Workspace
+                </span>{" "}
+                to test Private Knowledge Base RAG, Encrypted BYOK Vault, and Live LLM Mode right now.
+              </p>
+              <div>
+                <label className="block text-xs font-medium text-stone-600 dark:text-zinc-400 mb-1">
+                  Architect User ID / Email
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={localWorkspaceId}
+                  onChange={(e) => setLocalWorkspaceId(e.target.value)}
+                  className="w-full rounded-lg border border-stone-200 dark:border-zinc-700 bg-stone-50 dark:bg-zinc-900 px-3 py-2 text-xs font-mono"
+                />
+              </div>
+              <button
+                type="submit"
+                className="w-full rounded-lg bg-teal-600 py-2 text-xs font-semibold text-white hover:bg-teal-700 transition"
+              >
+                Enter Private Workspace
               </button>
             </form>
           )}

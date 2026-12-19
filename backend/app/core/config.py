@@ -27,6 +27,11 @@ class Settings(BaseSettings):
     openai_model: str = "gpt-4o-mini"
     openai_base_url: str = "https://api.openai.com/v1"
 
+    # Security & Multi-User BYOK Vault
+    supabase_jwt_secret: str = ""
+    vault_master_key: str = ""
+    storage_db_path: Path = PROJECT_ROOT / "backend" / "local_workspace.db"
+
     # Data paths
     data_dir: Path = PROJECT_ROOT / "data"
 

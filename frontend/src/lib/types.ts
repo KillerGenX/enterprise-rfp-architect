@@ -1,21 +1,12 @@
-export interface ServiceCatalogItem {
-  service_id: string;
-  name: string;
-  category: string;
-  description: string;
-  compliance: string[];
-  sla_uptime_pct: number;
-  unit: string;
-  monthly_opex_usd: number;
-  one_time_capex_usd: number;
-  delivery_cost_ratio: number;
-  keywords: string[];
-}
+export type CurrencyCode = "IDR" | "USD";
+export type OutputLanguage = "id" | "en";
 
 export interface SampleRFPSummary {
   sample_id: string;
   title: string;
   filename: string;
+  input_type: "kak" | "tor" | "email_thread" | "rfp";
+  language: OutputLanguage;
   content: string;
 }
 
@@ -24,6 +15,23 @@ export interface PIIRedactionReport {
   total_redactions: number;
   redactions_by_type: Record<string, number>;
   sanitized_preview: string;
+}
+
+export interface IngestedSourceSummary {
+  filename: string;
+  source_type: string;
+  page_count: intOrNum;
+  char_count: number;
+  email_metadata?: Record<string, string | string[]> | null;
+}
+
+type intOrNum = number;
+
+export interface IngestResponse {
+  detected_input_mode: string;
+  sources: IngestedSourceSummary[];
+  pii_report: PIIRedactionReport;
+  sanitized_text: string;
 }
 
 export interface CatalogCitation {
@@ -39,6 +47,45 @@ export interface CatalogCitation {
   matched_terms: string[];
   recommended_quantity: number;
   rationale: string;
+  source_doc: string;
+}
+
+export interface KBDocumentSummary {
+  doc_id: string;
+  user_id: string;
+  filename: string;
+  source_type: string;
+  page_count: number;
+  chunk_count: number;
+  embedding_mode: "local_free" | "byok_api";
+  embedding_dim: number;
+  created_at: string;
+}
+
+export interface KBCitationHit {
+  chunk_id: string;
+  doc_id: string;
+  filename: string;
+  page_number: number;
+  snippet: string;
+  bm25_score: number;
+  vector_score: number;
+  hybrid_rrf_score: number;
+  embedding_mode: string;
+}
+
+export interface MaskedCredentialsResponse {
+  user_id: string;
+  is_authenticated: boolean;
+  default_provider: "gemini" | "openai";
+  embedding_mode: "local_free" | "byok_api";
+  has_gemini_key: boolean;
+  gemini_key_masked: string;
+  gemini_model: string;
+  has_openai_key: boolean;
+  openai_key_masked: string;
+  openai_base_url: string;
+  openai_model: string;
 }
 
 export interface ExtractedRequirement {
@@ -71,49 +118,56 @@ export interface LineItemFinancials {
   category: string;
   unit: string;
   quantity: number;
-  one_time_capex_usd: number;
-  monthly_opex_usd: number;
-  annual_opex_usd: number;
-  three_year_tco_usd: number;
-  three_year_delivery_cost_usd: number;
-  gross_margin_usd: number;
+  one_time_capex: number;
+  monthly_opex: number;
+  annual_opex: number;
+  contract_tco: number;
+  contract_delivery_cost: number;
+  gross_margin: number;
   gross_margin_pct: number;
 }
 
 export interface TCOBreakdown {
+  currency: CurrencyCode;
+  usd_to_idr_rate: number;
   contract_months: number;
   discount_pct: number;
   line_items: LineItemFinancials[];
-  total_capex_usd: number;
-  total_monthly_opex_usd: number;
-  year_1_cost_usd: number;
-  year_2_cost_usd: number;
-  year_3_cost_usd: number;
-  gross_three_year_tco_usd: number;
-  discount_amount_usd: number;
-  net_three_year_tco_usd: number;
-  provider_three_year_cost_usd: number;
-  provider_gross_margin_usd: number;
+  total_capex: number;
+  total_monthly_opex: number;
+  year_1_cost: number;
+  year_2_cost: number;
+  year_3_cost: number;
+  gross_contract_tco: number;
+  discount_amount: number;
+  net_contract_tco: number;
+  provider_contract_cost: number;
+  provider_gross_margin: number;
   provider_gross_margin_pct: number;
-  estimated_annual_client_savings_usd: number;
-  three_year_client_net_benefit_usd: number;
+  estimated_annual_client_savings: number;
+  contract_client_net_benefit: number;
   client_roi_pct: number;
   payback_months: number | null;
-  budget_ceiling_usd: number | null;
+  budget_ceiling: number | null;
   within_budget: boolean | null;
-  budget_variance_usd: number | null;
+  budget_variance: number | null;
 }
 
 export interface SolutionBlueprintResponse {
   blueprint_id: string;
   mode_used: "demo" | "live";
   provider_used: string;
+  output_language: OutputLanguage;
+  currency: CurrencyCode;
+  detected_input_mode: string;
+  input_sources: IngestedSourceSummary[];
   client_label: string;
   executive_summary: string;
   pii_report: PIIRedactionReport;
   requirements: ExtractedRequirement[];
   compliance_frameworks: string[];
   matched_services: CatalogCitation[];
+  kb_citations: KBCitationHit[];
   mermaid_architecture: string;
   architecture_decisions: ArchitectureDecision[];
   risk_register: RiskItem[];
@@ -125,19 +179,33 @@ export interface SolutionBlueprintResponse {
 export interface AnalyzeRFPRequest {
   rfp_text: string;
   client_name?: string;
+  input_sources?: IngestedSourceSummary[];
+  output_language: OutputLanguage;
+  currency: CurrencyCode;
+  usd_to_idr_rate?: number;
   mode: "demo" | "live";
   llm_provider?: "gemini" | "openai";
   api_key_override?: string;
   top_k?: number;
   discount_pct?: number;
-  budget_ceiling_usd?: number | null;
-  estimated_annual_client_savings_usd?: number | null;
+  budget_ceiling?: number | null;
+  estimated_annual_client_savings?: number | null;
 }
 
 export interface TCOSimulateRequest {
   items: { service_id: string; quantity: number }[];
+  currency: CurrencyCode;
+  output_language: OutputLanguage;
+  usd_to_idr_rate?: number;
   contract_months: number;
   discount_pct: number;
-  estimated_annual_client_savings_usd: number;
-  budget_ceiling_usd: number | null;
+  estimated_annual_client_savings: number;
+  budget_ceiling: number | null;
+}
+
+export interface AuthSession {
+  userId: string;
+  email: string;
+  accessToken?: string;
+  authType: "supabase" | "local_workspace";
 }

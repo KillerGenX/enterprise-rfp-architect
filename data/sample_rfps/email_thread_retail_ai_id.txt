@@ -1,0 +1,27 @@
+From: Hendra Kusuma <hendra.kusuma@ritelnusantara.example.com>
+To: Enterprise Solution Team <solutions@provider.example.com>
+Cc: Sari Dewi (Procurement) <sari.dewi@ritelnusantara.example.com>
+Date: Mon, 14 Dec 2026 09:15:00 +0700
+Subject: Re: Urgent Scoping — Modernisasi 40 Gerai & Private AI Customer Operations (PT Ritel Nusantara)
+
+Halo tim,
+
+Menyambung obrolan kita kemarin di kantor, Pak Direktur baru saja minta draf solusi awal dan estimasi anggaran 3 tahun paling lambat Jumat minggu ini untuk dibawa ke rapat Komite Investasi.
+
+Poin-poin yang paling bikin pusing tim kami sekarang:
+1. Konektivitas di 40 gerai dan gudang distribusi kami masih pakai internet bisnis biasa + MPLS mahal, sering putus pas jam sibuk kasir POS. Butuh SD-WAN yang otomatis failover kalau fiber putus.
+2. Kemarin ada insiden kebocoran akses VPN cabang, jadi tim Audit minta implementasi Zero-Trust untuk 300 staf kantor pusat & supervisor cabang, plus monitoring SOC 24/7 biar aman audit UU PDP dan ISO 27001.
+3. Tim operasional juga pengen bikin asisten AI internal (Private AI / RAG) buat 300 staf membaca SOP promo, stok gudang, dan keluhan pelanggan — tapi Legal melarang keras data kami masuk ke AI publik luar negeri.
+
+Oh ya, kalau bisa budget 3 tahunnya dijaga di bawah Rp 14 Miliar. Kalau ada yang kurang jelas bisa WA saya di +62-813-7788-9900 atau email ke sini ya.
+
+Thanks,
+Hendra Kusuma
+VP IT Infrastructure — PT Ritel Nusantara Jaya
+
+---
+From: Sari Dewi <sari.dewi@ritelnusantara.example.com>
+Date: Mon, 14 Dec 2026 10:02:00 +0700
+Subject: Re: Urgent Scoping — Modernisasi 40 Gerai & Private AI Customer Operations
+
+Tambahan dari Procurement: mohon lampirkan juga simulasi perbandingan CAPEX vs OPEX bulanan dan proyeksi payback/ROI biar CFO lebih cepat approve. Terima kasih!

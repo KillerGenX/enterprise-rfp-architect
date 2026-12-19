@@ -1,10 +1,4 @@
-"""Hybrid RAG Retriever combining BM25 lexical search + dense char/word cosine similarity via RRF.
-
-Enterprise RFPs mix exact technical acronyms (MPLS, SD-WAN, RPO, RTO, GPU, ZTNA)
-with high-level business language. Combining BM25 with semantic cosine similarity
-via Reciprocal Rank Fusion (RRF) provides grounded, reproducible service citations
-with zero external infrastructure dependencies.
-"""
+"""Hybrid RAG Retriever (BM25 + Semantic Cosine RRF) with Bilingual Indonesian/English Support."""
 
 from __future__ import annotations
 
@@ -13,35 +7,43 @@ import re
 from collections import Counter
 from dataclasses import dataclass
 
-from app.schemas.rfp import CatalogCitation, ServiceCatalogItem
+from app.schemas.rfp import CatalogCitation, OutputLanguage, ServiceCatalogItem
 
 STOPWORDS = {
     "the", "and", "for", "with", "that", "this", "from", "into", "across", "their",
     "have", "will", "must", "need", "needs", "client", "business", "enterprise",
     "yang", "dan", "untuk", "dengan", "dari", "pada", "dalam", "agar", "serta",
     "atau", "adalah", "tidak", "bisa", "akan", "kami", "perusahaan", "solusi",
+    "juga", "kalau", "bikin", "masih", "pakai", "lebih", "saat", "baru",
 }
 
-# Lightweight domain synonym expansion to strengthen semantic recall without external APIs
 DOMAIN_SYNONYMS: dict[str, list[str]] = {
-    "bank": ["fintech", "financial", "banking", "data residency", "disaster recovery"],
-    "fintech": ["banking", "financial", "sovereign cloud", "compliance", "iso"],
-    "mpls": ["sd-wan", "wan", "branch", "connectivity", "failover"],
+    "bank": ["fintech", "perbankan", "data residency", "disaster recovery", "ojk"],
+    "perbankan": ["bank", "fintech", "sovereign cloud", "ojk", "pp 71"],
+    "mpls": ["sd-wan", "wan", "branch", "cabang", "connectivity", "failover"],
+    "cabang": ["sd-wan", "multi-site", "branch", "konektivitas", "failover"],
+    "gerai": ["sd-wan", "cabang", "multi-site", "branch", "konektivitas"],
+    "gudang": ["sd-wan", "iot", "cabang", "konektivitas"],
     "branch": ["sd-wan", "multi-site", "wan", "connectivity"],
     "branches": ["sd-wan", "multi-site", "wan", "connectivity"],
-    "dr": ["disaster recovery", "rpo", "rto", "replication", "sovereign cloud"],
+    "dr": ["disaster recovery", "drc", "rpo", "rto", "sovereign cloud"],
+    "drc": ["disaster recovery", "rpo", "rto", "sovereign cloud"],
     "rto": ["disaster recovery", "sovereign cloud", "rpo", "failover"],
     "rpo": ["disaster recovery", "sovereign cloud", "rto", "replication"],
-    "ztna": ["zero trust", "sase", "soc", "cybersecurity", "security"],
-    "soc": ["siem", "security", "zero trust", "cybersecurity", "sase"],
-    "llm": ["gpu", "sovereign ai", "rag", "private ai", "generative ai"],
-    "ai": ["gpu", "llm", "sovereign ai", "rag", "inference"],
+    "ztna": ["zero trust", "sase", "soc", "cybersecurity", "keamanan"],
+    "soc": ["siem", "security", "zero trust", "keamanan", "uu pdp"],
+    "pdp": ["uu pdp", "zero trust", "soc", "keamanan", "compliance"],
+    "vpn": ["zero trust", "ztna", "sase", "keamanan", "soc"],
+    "llm": ["gpu", "sovereign ai", "rag", "private ai", "genai"],
+    "ai": ["gpu", "llm", "sovereign ai", "rag", "private ai"],
     "gpu": ["ai", "llm", "sovereign ai", "inference", "computer vision"],
-    "5g": ["private 5g", "edge", "low latency", "mining", "industrial"],
+    "5g": ["private 5g", "edge", "low latency", "tambang", "mining"],
+    "tambang": ["private 5g", "mining", "iot", "telemetri", "alat berat"],
     "mining": ["private 5g", "iot", "telemetry", "remote site", "fleet"],
-    "factory": ["manufacturing", "private 5g", "iot", "edge"],
-    "sensor": ["iot", "telemetry", "edge gateway", "predictive maintenance"],
-    "predictive": ["iot", "telemetry", "ai", "gpu", "anomaly"],
+    "pabrik": ["manufacturing", "private 5g", "iot", "edge"],
+    "sensor": ["iot", "telemetry", "telemetri", "edge gateway", "predictive maintenance"],
+    "armada": ["iot", "fleet", "telemetri", "sensor"],
+    "predictive": ["iot", "telemetry", "ai", "gpu"],
 }
 
 
@@ -85,7 +87,6 @@ class _IndexedDocument:
     tokens: list[str]
     token_counts: Counter[str]
     semantic_vector: Counter[str]
-    searchable_text: str
 
 
 class HybridCatalogRetriever:
@@ -102,11 +103,13 @@ class HybridCatalogRetriever:
                 [
                     item.service_id,
                     item.name,
+                    item.name_id,
                     item.category,
+                    item.category_id,
                     item.description,
+                    item.description_id,
                     " ".join(item.compliance),
                     " ".join(item.keywords),
-                    # Upweight keywords slightly for catalog accuracy
                     " ".join(item.keywords),
                 ]
             )
@@ -115,7 +118,6 @@ class HybridCatalogRetriever:
             for unique_tok in counts.keys():
                 self.df[unique_tok] += 1
 
-            # Combined semantic representation: word unigrams + char 3-grams
             sem_vec: Counter[str] = Counter(tokens)
             sem_vec.update({f"c3:{g}": c * 0.25 for g, c in _char_ngrams(searchable, 3).items()})
 
@@ -125,7 +127,6 @@ class HybridCatalogRetriever:
                     tokens=tokens,
                     token_counts=counts,
                     semantic_vector=sem_vec,
-                    searchable_text=searchable.lower(),
                 )
             )
 
@@ -149,29 +150,44 @@ class HybridCatalogRetriever:
         return score
 
     def _infer_quantity(self, rfp_text: str, item: ServiceCatalogItem) -> int:
-        """Infer realistic initial unit sizing from RFP numbers (e.g., 25 branches, 500 users)."""
+        """Infer realistic initial unit sizing from Indonesian & English quantities."""
         lower = rfp_text.lower()
         if item.service_id == "CONN-SDWAN-01":
-            m = re.search(r"(\d+)\s+(?:regional\s+)?(?:branch|branches|sites|cabang)", lower)
+            m = re.search(
+                r"(\d+)\s+(?:kantor\s+|regional\s+)?(?:branch|branches|cabang|gerai|toko|outlet|sites)",
+                lower,
+            )
             if m:
                 return max(1, min(200, int(m.group(1))))
         elif item.service_id == "CONN-5G-PRIV-02":
-            m = re.search(r"(\d+)\s+(?:remote\s+)?(?:open-pit\s+)?(?:mining\s+)?(?:pit\s+)?(?:site|sites|campus|plant|plants|factory|factories)", lower)
+            m = re.search(
+                r"(\d+)\s+(?:remote\s+|lokasi\s+|area\s+)?(?:open-pit\s+)?(?:mining\s+|tambang\s+)?(?:pit\s+)?(?:site|sites|lokasi|tambang|campus|plant|pabrik)",
+                lower,
+            )
             if m:
                 return max(1, min(20, int(m.group(1))))
         elif item.service_id == "SEC-ZTA-01":
-            m = re.search(r"(\d+)\s+(?:internal\s+)?(?:employee|employees|user|users|staff|karyawan)", lower)
+            m = re.search(
+                r"(\d+)\s+(?:internal\s+)?(?:employee|employees|user|users|staff|staf|karyawan|pengguna)",
+                lower,
+            )
             if m:
-                users = int(m.group(1))
-                return max(1, math.ceil(users / 100))
+                return max(1, math.ceil(int(m.group(1)) / 100))
         elif item.service_id == "IOT-EDGE-01":
-            m = re.search(r"(\d+)\s+(?:heavy\s+)?(?:haul\s+trucks|equipment|assets|devices|sensors)", lower)
+            m = re.search(
+                r"(\d+)\s+(?:unit\s+|heavy\s+)?(?:haul\s+trucks|alat\s+berat|armada|equipment|assets|aset|devices|sensors|sensor)",
+                lower,
+            )
             if m:
-                assets = int(m.group(1))
-                return max(1, math.ceil(assets / 250))
+                return max(1, math.ceil(int(m.group(1)) / 250))
         return 1
 
-    def retrieve(self, rfp_text: str, top_k: int = 4, min_hybrid_threshold: float = 0.0) -> list[CatalogCitation]:
+    def retrieve(
+        self,
+        rfp_text: str,
+        top_k: int = 4,
+        output_language: OutputLanguage = "id",
+    ) -> list[CatalogCitation]:
         """Retrieve top-K grounded service citations using BM25 + Semantic RRF."""
         if not self.docs:
             return []
@@ -187,18 +203,14 @@ class HybridCatalogRetriever:
         sem_scores: list[tuple[int, float]] = []
 
         for idx, doc in enumerate(self.docs):
-            bm25 = self._bm25_score(unique_query_tokens, doc)
-            sem = _cosine_similarity(query_sem_vec, doc.semantic_vector)
-            bm25_scores.append((idx, bm25))
-            sem_scores.append((idx, sem))
+            bm25_scores.append((idx, self._bm25_score(unique_query_tokens, doc)))
+            sem_scores.append((idx, _cosine_similarity(query_sem_vec, doc.semantic_vector)))
 
         bm25_ranked = [idx for idx, _ in sorted(bm25_scores, key=lambda x: x[1], reverse=True)]
         sem_ranked = [idx for idx, _ in sorted(sem_scores, key=lambda x: x[1], reverse=True)]
-
         bm25_map = dict(bm25_scores)
         sem_map = dict(sem_scores)
 
-        # Reciprocal Rank Fusion (RRF) with k=60 + direct signal bonus for active matches
         rrf_k = 60
         combined: list[tuple[int, float, list[str]]] = []
         lower_rfp = rfp_text.lower()
@@ -207,19 +219,13 @@ class HybridCatalogRetriever:
             r_bm25 = bm25_ranked.index(idx) + 1
             r_sem = sem_ranked.index(idx) + 1
             rrf = (1.0 / (rrf_k + r_bm25)) + (1.0 / (rrf_k + r_sem))
-
-            matched_keywords = [
-                kw for kw in doc.item.keywords if kw in lower_rfp
-            ]
-            # Boost items that match explicit keywords in the RFP
+            matched_keywords = [kw for kw in doc.item.keywords if kw in lower_rfp]
             keyword_bonus = min(0.015, len(matched_keywords) * 0.003)
             final_score = rrf + keyword_bonus
 
             if bm25_map[idx] == 0.0 and sem_map[idx] < 0.05 and not matched_keywords:
                 continue
-
-            if final_score >= min_hybrid_threshold:
-                combined.append((idx, final_score, matched_keywords))
+            combined.append((idx, final_score, matched_keywords))
 
         combined.sort(key=lambda x: x[1], reverse=True)
         selected = combined[:top_k]
@@ -228,17 +234,27 @@ class HybridCatalogRetriever:
         for idx, rrf_score, matched_keywords in selected:
             item = self.docs[idx].item
             qty = self._infer_quantity(rfp_text, item)
-            matched_str = ", ".join(matched_keywords[:5]) if matched_keywords else "semantic domain alignment"
-            rationale = (
-                f"Matched via Hybrid RAG ({matched_str}). "
-                f"Delivers {item.sla_uptime_pct}% SLA with {', '.join(item.compliance[:2])} alignment."
+            matched_str = (
+                ", ".join(matched_keywords[:5])
+                if matched_keywords
+                else ("kesesuaian semantik domain" if output_language == "id" else "semantic domain alignment")
             )
+            if output_language == "id":
+                rationale = (
+                    f"Dipetakan via Hybrid RAG ({matched_str}). "
+                    f"Menjamin SLA {item.sla_uptime_pct}% dengan kesesuaian {', '.join(item.compliance[:2])}."
+                )
+            else:
+                rationale = (
+                    f"Matched via Hybrid RAG ({matched_str}). "
+                    f"Delivers {item.sla_uptime_pct}% SLA with {', '.join(item.compliance[:2])} alignment."
+                )
             citations.append(
                 CatalogCitation(
                     service_id=item.service_id,
-                    name=item.name,
-                    category=item.category,
-                    unit=item.unit,
+                    name=item.localized_name(output_language),
+                    category=item.localized_category(output_language),
+                    unit=item.localized_unit(output_language),
                     sla_uptime_pct=item.sla_uptime_pct,
                     compliance=item.compliance,
                     bm25_score=round(bm25_map[idx], 3),

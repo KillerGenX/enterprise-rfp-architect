@@ -1,17 +1,32 @@
 @import "tailwindcss";
 
+@custom-variant dark (&:where(.dark, .dark *));
+
 :root {
-  --surface-canvas: #f8fafc;
-  --surface-card: #ffffff;
-  --ink-primary: #0f172a;
-  --ink-muted: #475569;
-  --accent-indigo: #4f46e5;
+  --bg-canvas: #faf9f6;
+  --bg-surface: #ffffff;
+  --bg-subtle: #f4f3ef;
+  --border-hairline: #e7e5e0;
+  --ink-primary: #111315;
+  --ink-secondary: #525866;
+  --accent-teal: #0d9488;
+}
+
+.dark {
+  --bg-canvas: #0b0d10;
+  --bg-surface: #12151b;
+  --bg-subtle: #181c24;
+  --border-hairline: #232833;
+  --ink-primary: #f4f4f6;
+  --ink-secondary: #9aa2b1;
+  --accent-teal: #14b8a6;
 }
 
 body {
-  background-color: var(--surface-canvas);
+  background-color: var(--bg-canvas);
   color: var(--ink-primary);
   font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  transition: background-color 150ms ease, color 150ms ease;
 }
 
 .tabular-nums {

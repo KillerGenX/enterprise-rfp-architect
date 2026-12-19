@@ -1,24 +1,45 @@
-"""3-Year Enterprise TCO, Gross Margin & Client ROI Payback Financial Engine."""
+"""Multi-Currency (IDR & USD) 3-Year Enterprise TCO, Gross Margin & Client ROI Engine."""
 
 from __future__ import annotations
 
 from app.schemas.rfp import (
+    CurrencyCode,
     LineItemFinancials,
+    OutputLanguage,
     ServiceCatalogItem,
     ServiceSizingInput,
     TCOBreakdown,
 )
 
 
+def format_currency(amount: float, currency: CurrencyCode = "IDR", compact: bool = False) -> str:
+    """Format IDR (Rp Miliar / Juta) or USD cleanly for reports & exports."""
+    if currency == "IDR":
+        sign = "-" if amount < 0 else ""
+        abs_val = abs(amount)
+        if compact:
+            if abs_val >= 1_000_000_000:
+                return f"{sign}Rp {abs_val / 1_000_000_000:,.2f} Miliar".replace(",", "_").replace(".", ",").replace("_", ".")
+            if abs_val >= 1_000_000:
+                return f"{sign}Rp {abs_val / 1_000_000:,.1f} Juta".replace(",", "_").replace(".", ",").replace("_", ".")
+        formatted = f"{abs_val:,.0f}".replace(",", ".")
+        return f"{sign}Rp {formatted}"
+    sign = "-" if amount < 0 else ""
+    return f"{sign}USD {abs(amount):,.0f}"
+
+
 def calculate_tco_model(
     catalog_by_id: dict[str, ServiceCatalogItem],
     sizing_items: list[ServiceSizingInput],
+    currency: CurrencyCode = "IDR",
+    output_language: OutputLanguage = "id",
+    usd_to_idr_rate: float = 16000.0,
     contract_months: int = 36,
     discount_pct: float = 5.0,
-    estimated_annual_client_savings_usd: float = 280000.0,
-    budget_ceiling_usd: float | None = None,
+    estimated_annual_client_savings: float = 4_500_000_000.0,
+    budget_ceiling: float | None = None,
 ) -> TCOBreakdown:
-    """Compute itemized CAPEX/OPEX, 3-Year TCO, Provider Margin %, and Client ROI."""
+    """Compute itemized CAPEX/OPEX, Multi-Year TCO, Provider Gross Margin %, and Client ROI."""
     line_items: list[LineItemFinancials] = []
     years_factor = contract_months / 12.0
 
@@ -32,13 +53,16 @@ def calculate_tco_model(
             continue
 
         qty = sizing.quantity
-        capex = sku.one_time_capex_usd * qty
-        monthly_opex = sku.monthly_opex_usd * qty
+        unit_capex = sku.capex_for(currency, usd_to_idr_rate)
+        unit_monthly_opex = sku.monthly_opex_for(currency, usd_to_idr_rate)
+
+        capex = unit_capex * qty
+        monthly_opex = unit_monthly_opex * qty
         annual_opex = monthly_opex * 12.0
         contract_tco = capex + (monthly_opex * contract_months)
         delivery_cost = contract_tco * sku.delivery_cost_ratio
-        margin_usd = contract_tco - delivery_cost
-        margin_pct = (margin_usd / contract_tco * 100.0) if contract_tco > 0 else 0.0
+        margin_val = contract_tco - delivery_cost
+        margin_pct = (margin_val / contract_tco * 100.0) if contract_tco > 0 else 0.0
 
         total_capex += capex
         total_monthly_opex += monthly_opex
@@ -47,16 +71,16 @@ def calculate_tco_model(
         line_items.append(
             LineItemFinancials(
                 service_id=sku.service_id,
-                name=sku.name,
-                category=sku.category,
-                unit=sku.unit,
+                name=sku.localized_name(output_language),
+                category=sku.localized_category(output_language),
+                unit=sku.localized_unit(output_language),
                 quantity=qty,
-                one_time_capex_usd=round(capex, 2),
-                monthly_opex_usd=round(monthly_opex, 2),
-                annual_opex_usd=round(annual_opex, 2),
-                three_year_tco_usd=round(contract_tco, 2),
-                three_year_delivery_cost_usd=round(delivery_cost, 2),
-                gross_margin_usd=round(margin_usd, 2),
+                one_time_capex=round(capex, 2),
+                monthly_opex=round(monthly_opex, 2),
+                annual_opex=round(annual_opex, 2),
+                contract_tco=round(contract_tco, 2),
+                contract_delivery_cost=round(delivery_cost, 2),
+                gross_margin=round(margin_val, 2),
                 gross_margin_pct=round(margin_pct, 2),
             )
         )
@@ -65,23 +89,21 @@ def calculate_tco_model(
     discount_amount = gross_tco * (discount_pct / 100.0)
     net_tco = max(0.0, gross_tco - discount_amount)
 
-    # Apply discount proportionally across yearly cashflows for client view
     discount_multiplier = 1.0 - (discount_pct / 100.0)
     year_1 = (total_capex + total_monthly_opex * min(12, contract_months)) * discount_multiplier
     year_2 = (total_monthly_opex * max(0, min(12, contract_months - 12))) * discount_multiplier
     year_3 = (total_monthly_opex * max(0, min(12, contract_months - 24))) * discount_multiplier
 
-    provider_gross_margin_usd = net_tco - total_provider_cost
+    provider_gross_margin = net_tco - total_provider_cost
     provider_gross_margin_pct = (
-        (provider_gross_margin_usd / net_tco) * 100.0 if net_tco > 0 else 0.0
+        (provider_gross_margin / net_tco) * 100.0 if net_tco > 0 else 0.0
     )
 
-    total_client_savings = estimated_annual_client_savings_usd * years_factor
+    total_client_savings = estimated_annual_client_savings * years_factor
     net_benefit = total_client_savings - net_tco
     client_roi_pct = (net_benefit / net_tco * 100.0) if net_tco > 0 else 0.0
 
-    # Payback period (months) based on net monthly savings above recurring OPEX
-    monthly_gross_savings = estimated_annual_client_savings_usd / 12.0
+    monthly_gross_savings = estimated_annual_client_savings / 12.0
     net_monthly_opex = total_monthly_opex * discount_multiplier
     net_monthly_cash_gain = monthly_gross_savings - net_monthly_opex
     discounted_capex = total_capex * discount_multiplier
@@ -96,30 +118,32 @@ def calculate_tco_model(
 
     within_budget: bool | None = None
     budget_variance: float | None = None
-    if budget_ceiling_usd is not None:
-        budget_variance = round(budget_ceiling_usd - net_tco, 2)
-        within_budget = net_tco <= budget_ceiling_usd
+    if budget_ceiling is not None:
+        budget_variance = round(budget_ceiling - net_tco, 2)
+        within_budget = net_tco <= budget_ceiling
 
     return TCOBreakdown(
+        currency=currency,
+        usd_to_idr_rate=usd_to_idr_rate,
         contract_months=contract_months,
         discount_pct=round(discount_pct, 2),
         line_items=line_items,
-        total_capex_usd=round(total_capex, 2),
-        total_monthly_opex_usd=round(total_monthly_opex, 2),
-        year_1_cost_usd=round(year_1, 2),
-        year_2_cost_usd=round(year_2, 2),
-        year_3_cost_usd=round(year_3, 2),
-        gross_three_year_tco_usd=round(gross_tco, 2),
-        discount_amount_usd=round(discount_amount, 2),
-        net_three_year_tco_usd=round(net_tco, 2),
-        provider_three_year_cost_usd=round(total_provider_cost, 2),
-        provider_gross_margin_usd=round(provider_gross_margin_usd, 2),
+        total_capex=round(total_capex, 2),
+        total_monthly_opex=round(total_monthly_opex, 2),
+        year_1_cost=round(year_1, 2),
+        year_2_cost=round(year_2, 2),
+        year_3_cost=round(year_3, 2),
+        gross_contract_tco=round(gross_tco, 2),
+        discount_amount=round(discount_amount, 2),
+        net_contract_tco=round(net_tco, 2),
+        provider_contract_cost=round(total_provider_cost, 2),
+        provider_gross_margin=round(provider_gross_margin, 2),
         provider_gross_margin_pct=round(provider_gross_margin_pct, 2),
-        estimated_annual_client_savings_usd=round(estimated_annual_client_savings_usd, 2),
-        three_year_client_net_benefit_usd=round(net_benefit, 2),
+        estimated_annual_client_savings=round(estimated_annual_client_savings, 2),
+        contract_client_net_benefit=round(net_benefit, 2),
         client_roi_pct=round(client_roi_pct, 2),
         payback_months=payback_months,
-        budget_ceiling_usd=round(budget_ceiling_usd, 2) if budget_ceiling_usd is not None else None,
+        budget_ceiling=round(budget_ceiling, 2) if budget_ceiling is not None else None,
         within_budget=within_budget,
-        budget_variance_usd=budget_variance,
+        budget_variance=budget_variance,
     )
