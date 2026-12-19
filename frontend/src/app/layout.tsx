@@ -2,21 +2,15 @@ import type { Metadata } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "Solution Studio — Enterprise RFP & Architecture Workbench",
+  title: "RFP Architect — Enterprise Solution & Bid Copilot",
   description:
-    "Executive B2B Solution Architect workspace: Multi-source KAK/TOR/Email ingestion, Dynamic Multi-User RAG, Rupiah TCO/ROI modeling, and PPTX/PDF/XLSX deliverables.",
+    "Applied AI Enterprise RFP, KAK & TOR Architect: Multi-agent extraction, Mandatory Compliance Matrix, Aanwijzing Q&A, Flexible BoQ Deal Desk, & Consulting Deliverables.",
 };
 
-export default function RootLayout({
-  children,
-}: Readonly<{
-  children: React.ReactNode;
-}>) {
+export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en">
-      <body className="font-sans antialiased overflow-hidden h-screen">
-        {children}
-      </body>
+    <html lang="en" suppressHydrationWarning>
+      <body className="antialiased selection:bg-emerald-500/20">{children}</body>
     </html>
   );
 }

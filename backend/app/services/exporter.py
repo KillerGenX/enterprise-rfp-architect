@@ -1,82 +1,53 @@
-"""Bilingual Markdown Exporter for SolutionBlueprintResponse."""
+"""Markdown Proposal & Aanwijzing Pack Exporter (v5.0)."""
 
 from __future__ import annotations
 
-from app.schemas.rfp import SolutionBlueprintResponse
-from app.services.tco_engine import format_currency
+from app.schemas.rfp import ProjectRecord, RfpAnalysisResult
+from app.services.rfp_pipeline import _duration_label, _fmt_money
 
 
-def blueprint_to_markdown(bp: SolutionBlueprintResponse) -> str:
-    """Render a Solution Blueprint as clean GitHub-flavored Markdown (ID or EN)."""
-    tco = bp.tco_financials
-    c = tco.currency
-    is_id = bp.output_language == "id"
+def analysis_to_markdown(project: ProjectRecord, analysis: RfpAnalysisResult) -> str:
+    curr = analysis.currency
+    dur = _duration_label(analysis.contract_months, analysis.output_language)
+    lines = [
+        f"# Enterprise RFP Proposal — {project.title}",
+        "",
+        f"- **Klien:** {project.client_label or project.title}",
+        f"- **Penyedia Solusi:** {analysis.seller_company_name}",
+        f"- **Bid Readiness:** {analysis.bid_readiness_score}/100 ({analysis.bid_recommendation})",
+        f"- **Net Contract Value ({dur}):** {_fmt_money(analysis.net_tco_idr, curr)} (Diskon {analysis.discount_pct}% · Gross Margin {analysis.blended_margin_pct:.1f}%)",
+        "",
+        "## 1. Ringkasan Eksekutif",
+        analysis.executive_summary,
+        "",
+        "## 2. Matriks Kepatuhan (Mandatory / Gugur)",
+        "| ID | Level | Status | Persyaratan | Bukti / Mitigasi |",
+        "|---|---|---|---|---|",
+    ]
+    for c in analysis.compliance_matrix:
+        lines.append(f"| {c.clause_id} | {c.mandatory_level} | **{c.status}** | {c.requirement} | {c.evidence_source or c.mitigation_note} |")
 
-    lines: list[str] = [
-        f"# {'Blueprint Solusi Enterprise' if is_id else 'Enterprise Solution Blueprint'} — {bp.client_label}",
+    lines += [
         "",
-        f"- **Blueprint ID:** `{bp.blueprint_id}`",
-        f"- **Mode:** `{bp.mode_used}` (`{bp.provider_used}`) | **Bahasa:** `{bp.output_language.upper()}` | **Mata Uang:** `{c}`",
-        f"- **PII Guardrail:** {bp.pii_report.total_redactions} {'token sensitif disensor' if is_id else 'sensitive token(s) redacted'}",
+        "## 3. Arsitektur Solusi",
+        analysis.architecture_overview,
         "",
-        f"## 1. {'Ringkasan Eksekutif' if is_id else 'Executive Summary'}",
-        bp.executive_summary,
-        "",
-        f"## 2. {'Arsitektur Solusi yang Diusulkan' if is_id else 'Proposed System Architecture'}",
         "```mermaid",
-        bp.mermaid_architecture,
+        analysis.mermaid_diagram,
         "```",
         "",
-        f"## 3. {'Pemetaan Katalog Layanan (Hybrid RAG)' if is_id else 'Grounded Service Catalog Mapping (Hybrid RAG)'}",
-        "| Service ID | Layanan | Qty | Satuan | SLA | Skor RRF |" if is_id else "| Service ID | Service Name | Qty | Unit | SLA | RRF Score |",
-        "| :--- | :--- | :---: | :--- | :---: | :---: |",
+        f"## 4. Commercial BoQ ({dur})",
+        "| SKU | Treatment | Solusi | Qty | OTC | MRC/bln | Total |",
+        "|---|---|---|---:|---:|---:|---:|",
     ]
-    for svc in bp.matched_services:
+    for b in analysis.boq_items:
         lines.append(
-            f"| `{svc.service_id}` | {svc.name} | {svc.recommended_quantity} | {svc.unit} | "
-            f"{svc.sla_uptime_pct}% | {svc.hybrid_rrf_score:.4f} |"
+            f"| {b.matched_sku} | {b.treatment} | {b.solution_name} | {b.unit_count:g} {b.unit_label} | "
+            f"{_fmt_money(b.unit_otc_idr, curr)} | {_fmt_money(b.unit_monthly_idr, curr)} | {_fmt_money(b.line_total_idr, curr)} |"
         )
 
-    lines.extend(
-        [
-            "",
-            f"## 4. {'Kebutuhan & Kepatuhan Regulasi' if is_id else 'Extracted Requirements & Compliance'}",
-            f"**{'Standar Kepatuhan' if is_id else 'Compliance Frameworks'}:** {', '.join(bp.compliance_frameworks)}",
-            "",
-            "| ID | Domain | Prioritas | Ringkasan Kebutuhan |" if is_id else "| ID | Domain | Priority | Requirement Summary |",
-            "| :--- | :--- | :---: | :--- |",
-        ]
-    )
-    for req in bp.requirements:
-        lines.append(f"| `{req.req_id}` | {req.domain} | {req.priority} | {req.summary} |")
+    lines += ["", "## 5. Daftar Pertanyaan Aanwijzing (Pre-Bid Clarification)"]
+    for q in analysis.aanwijzing_questions:
+        lines.append(f"- **[{q.q_id} · {q.severity}] {q.topic}:** {q.question_text} *(Asumsi: {q.default_assumption})*")
 
-    lines.extend(
-        [
-            "",
-            f"## 5. {'Simulasi Komersial TCO, Margin & ROI' if is_id else 'Commercial TCO, Margin & ROI Model'} ({tco.contract_months} {'Bulan' if is_id else 'Months'})",
-            f"- **Total CAPEX Awal:** {format_currency(tco.total_capex, c)}",
-            f"- **Total OPEX Bulanan:** {format_currency(tco.total_monthly_opex, c)}",
-            f"- **Diskon Komersial ({tco.discount_pct:.1f}%):** -{format_currency(tco.discount_amount, c)}",
-            f"- **Net TCO ({tco.contract_months} {'Bulan' if is_id else 'Months'}):** **{format_currency(tco.net_contract_tco, c)}**",
-            f"- **Provider Gross Margin:** {format_currency(tco.provider_gross_margin, c)} ({tco.provider_gross_margin_pct:.1f}%)",
-            f"- **Estimasi ROI Klien:** {tco.client_roi_pct:.1f}% "
-            f"(Payback: {tco.payback_months if tco.payback_months else 'N/A'} {'bulan' if is_id else 'months'})",
-            "",
-            f"## 6. {'Keputusan Arsitektur (ADR)' if is_id else 'Architecture Decision Records (ADRs)'}",
-        ]
-    )
-    for adr in bp.architecture_decisions:
-        lines.append(f"- **{adr.adr_id} — {adr.title}:** {adr.decision} *(Trade-off: {adr.trade_off})*")
-
-    lines.extend(["", f"## 7. {'Matriks Risiko & Mitigasi' if is_id else 'Risk Register'}"])
-    for risk in bp.risk_register:
-        lines.append(
-            f"- **[{risk.severity}] {risk.risk_id} ({risk.category}):** {risk.description} "
-            f"→ *{'Mitigasi' if is_id else 'Mitigation'}:* {risk.mitigation}"
-        )
-
-    lines.extend(["", f"## 8. {'Pertanyaan Discovery Klien' if is_id else 'Client Discovery Questions'}"])
-    for q in bp.discovery_questions:
-        lines.append(f"- {q}")
-
-    return "\n".join(lines) + "\n"
+    return "\n".join(lines)

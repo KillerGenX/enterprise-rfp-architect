@@ -1,557 +1,1038 @@
-"""FastAPI entrypoint for Enterprise RFP & Solution Architect Copilot (v2.2 Enterprise Edition)."""
+"""FastAPI entrypoint for RFP Architect v5.0 — Unified Enterprise AI Solutions Suite (App #1).
+
+Features:
+- 100% Pure Live AI for Supabase-authenticated users (Google Cloud Vertex AI SA JSON, Gemini AI Studio, OpenAI-Compatible)
+  + isolated Public Demo Sandbox (Rp 0) for unauthenticated visitors.
+- Real-Time SSE Streaming Multi-Agent RFP Pipeline (`launch-stream` & `analyze-stream`).
+- 2-Way Supabase Sync with App #2 (AccountPilot): shared `user_credentials`, `seller_profiles`, `kb_documents`,
+  `kb_chunks`, `product_catalog`, `agent_memory`, and `rfp_projects` (automatic AccountPilot Handoff reception!).
+- Flexible Commercial BoQ & Deal Desk Builder (1-120 months, Discount %, Margin Guardrail, Catalog/Custom lines).
+- Consulting-Grade Exporters: 8-Slide PPTX, Multi-Page Proposal PDF, 3-Sheet Live-Formula Excel BoQ, & Markdown.
+"""
 
 from __future__ import annotations
 
+import asyncio
 import json
-from typing import Literal
+import time
+from typing import Any
 
 from fastapi import Depends, FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import PlainTextResponse, Response
+from fastapi.responses import PlainTextResponse, Response, StreamingResponse
 
 from app.core.config import get_settings
+from app.core.llm_provider import LiveLLMClient, discover_available_models
 from app.core.security import AuthenticatedUser, CredentialVault, resolve_user
 from app.schemas.rfp import (
-    AnalyzeRFPRequest,
-    IngestedSourceSummary,
-    IngestResponse,
-    KBCitationHit,
-    KBDocumentSummary,
-    KBSearchRequest,
-    MaskedCredentialsResponse,
+    BoqBuilderSaveRequest,
+    ByokVaultSaveRequest,
+    CatalogBulkSaveRequest,
+    CatalogExtractTextRequest,
+    CompanyAutoResearchRequest,
+    ExecutionMode,
+    KbSearchRequest,
     PIIRedactRequest,
     PIIRedactResponse,
+    ProjectAnalyzeRequest,
     ProjectCreateRequest,
-    ProjectRecord,
-    ProjectUpdateRequest,
-    SampleRFPSummary,
-    SaveCredentialsRequest,
-    ServiceCatalogItem,
-    SolutionBlueprintResponse,
-    SystemStatusResponse,
-    TCOBreakdown,
-    TCOSimulateRequest,
+    ProjectNoteRequest,
+    ProjectQuickLaunchRequest,
+    SellerCatalogItemCreate,
+    SellerCompanyProfile,
+    VaultModelScanRequest,
 )
-from app.services.catalog_store import CatalogStore, parse_pricelist_or_quotation
-from app.services.document_ingestor import ingest_inputs
-from app.services.exporter import blueprint_to_markdown
-from app.services.knowledge_base import KnowledgeBaseStore
-from app.services.pdf_exporter import blueprint_to_pdf_bytes
+from app.services.document_ingestor import extract_uploaded_file, ingest_inputs
+from app.services.exporter import analysis_to_markdown
+from app.services.memory_store import CumulativeMemoryStore
+from app.services.pdf_exporter import analysis_to_pdf_bytes
 from app.services.pii_guardrail import redact_pii
-from app.services.pptx_exporter import blueprint_to_pptx_bytes
+from app.services.pptx_exporter import analysis_to_pptx_bytes
 from app.services.projects import ProjectStore
-from app.services.rfp_analyzer import analyze_rfp
-from app.services.tco_engine import calculate_tco_model
-from app.services.xlsx_exporter import blueprint_to_xlsx_bytes
+from app.services.rfp_pipeline import execute_rfp_pipeline, rebuild_boq_commercial
+from app.services.seller_context_store import SellerContextStore
+from app.services.xlsx_exporter import analysis_to_xlsx_bytes
 
 settings = get_settings()
-kb_store = KnowledgeBaseStore()
-cred_vault = CredentialVault()
-project_store = ProjectStore()
-catalog_store = CatalogStore()
+_vault_singleton = CredentialVault()
+_project_store_singleton = ProjectStore()
+_seller_ctx_singleton = SellerContextStore()
+_memory_store_singleton = CumulativeMemoryStore()
+
+
+def get_vault() -> CredentialVault:
+    return _vault_singleton
+
+
+def get_project_store() -> ProjectStore:
+    return _project_store_singleton
+
+
+def get_seller_ctx() -> SellerContextStore:
+    return _seller_ctx_singleton
+
+
+def get_memory_store() -> CumulativeMemoryStore:
+    return _memory_store_singleton
+
 
 app = FastAPI(
     title=settings.app_name,
-    version="2.2.0",
+    version=settings.app_version,
     description=(
-        "Enterprise Applied AI workbench: Multi-format RFP/KAK/TOR/Email ingestion, "
-        "Dynamic Multi-User RAG Studio (Local Free + BYOK Embedding), Encrypted BYOK Vault, "
-        "Bahasa Indonesia & IDR commercial modeling, and executive PPTX/PDF/XLSX exports."
+        "Enterprise Applied AI RFP/KAK/TOR Architect (v5.0): Real-Time SSE Multi-Agent Pipeline, "
+        "Google Cloud Vertex AI + BYOK Vault, Chunked RAG KB, Universal AI Pricing Importer, "
+        "Mandatory Compliance Matrix, Aanwijzing Q&A Pack, & Flexible BoQ Deal Desk Builder."
     ),
 )
 
 cors_origins = settings.cors_origins_list
-allow_all_origins = "*" in cors_origins
-
+allow_all = "*" in cors_origins
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"] if allow_all_origins else cors_origins,
-    allow_credentials=not allow_all_origins,
+    allow_origins=["*"] if allow_all else cors_origins,
+    allow_credentials=not allow_all,
     allow_methods=["*"],
     allow_headers=["*"],
 )
 
 
-def _load_catalog() -> list[ServiceCatalogItem]:
-    catalog_path = settings.data_dir / "service_catalog.json"
-    if not catalog_path.exists():
-        return []
-    raw = json.loads(catalog_path.read_text(encoding="utf-8"))
-    return [ServiceCatalogItem(**item) for item in raw]
+def _is_supabase_live_session(user: AuthenticatedUser) -> bool:
+    return bool(user.is_authenticated and user.access_token)
 
 
-def _load_sample_rfps() -> list[SampleRFPSummary]:
-    samples_dir = settings.data_dir / "sample_rfps"
-    if not samples_dir.exists():
-        return []
-    items: list[SampleRFPSummary] = []
-    files = sorted(
-        list(samples_dir.glob("*.md")) + list(samples_dir.glob("*.txt")),
-        key=lambda p: (0 if "_id" in p.stem else 1, p.name),
-    )
-    for f in files:
-        content = f.read_text(encoding="utf-8")
-        first_line = content.splitlines()[0].lstrip("# ").strip() if content else f.stem
-        stem_lower = f.stem.lower()
-        if "email" in stem_lower:
-            itype = "email_thread"
-            title = "Thread Email — Modernisasi 40 Gerai & Private AI (PT Ritel Nusantara)"
-        elif "kak" in stem_lower:
-            itype = "kak"
-            title = first_line
-        elif "tor" in stem_lower:
-            itype = "tor"
-            title = first_line
-        else:
-            itype = "rfp"
-            title = first_line
-
-        items.append(
-            SampleRFPSummary(
-                sample_id=f.stem,
-                title=title,
-                filename=f.name,
-                input_type=itype,
-                language="id" if "_id" in stem_lower else "en",
-                content=content,
+def _resolve_execution_policy(
+    requested_mode: ExecutionMode,
+    user: AuthenticatedUser,
+    vault: CredentialVault,
+) -> tuple[ExecutionMode, bool, dict[str, str]]:
+    """Enforce 100% Pure Live AI for Supabase logins (zero silent fallback); allow demo sandbox for public visitors."""
+    if _is_supabase_live_session(user):
+        creds = vault.get_decrypted_credentials(user.user_id, access_token=user.access_token)
+        if not LiveLLMClient().is_live_ready(creds):
+            raise HTTPException(
+                status_code=400,
+                detail="Mode login Supabase menggunakan 100% Live AI. Silakan simpan API Key / Google Cloud Vertex AI di menu API Keys terlebih dahulu.",
             )
-        )
-    return items
+        return "live_byok", True, creds
+
+    if requested_mode == "live_byok":
+        creds = vault.get_decrypted_credentials(user.user_id, access_token=user.access_token)
+        if not LiveLLMClient().is_live_ready(creds):
+            raise HTTPException(
+                status_code=400,
+                detail="API Key BYOK / Vertex AI belum tersimpan di menu API Keys. Silakan tambahkan kredensial terlebih dahulu.",
+            )
+        return "live_byok", True, creds
+
+    return "free_python", False, {}
 
 
-@app.get("/health", response_model=SystemStatusResponse, tags=["System"])
-async def health_check() -> SystemStatusResponse:
-    catalog = _load_catalog()
-    samples = _load_sample_rfps()
-    return SystemStatusResponse(
-        app_name=settings.app_name,
-        version="2.2.0",
-        default_mode=settings.app_default_mode,
-        default_language="id",
-        default_currency="IDR",
-        live_llm_configured=settings.live_llm_configured,
-        configured_provider=settings.llm_provider,
-        catalog_services_count=len(catalog),
-        sample_rfps_count=len(samples),
-    )
+# ==============================================================================
+# SYSTEM HEALTH & PII GUARDRAIL
+# ==============================================================================
+@app.get("/api/v1/health")
+@app.get("/health")
+async def health_check(user: AuthenticatedUser = Depends(resolve_user)) -> dict[str, Any]:
+    return {
+        "status": "ok",
+        "app": settings.app_name,
+        "version": settings.app_version,
+        "supabase_configured": settings.supabase_configured,
+        "user": {
+            "user_id": user.user_id,
+            "email": user.email,
+            "mode": "live_rls" if user.is_authenticated else "demo_sandbox",
+        },
+    }
 
 
-@app.get("/api/v1/catalog", response_model=list[ServiceCatalogItem], tags=["Catalog"])
-async def list_service_catalog(
+@app.post("/api/v1/pii/redact", response_model=PIIRedactResponse)
+async def pii_redact_endpoint(req: PIIRedactRequest) -> PIIRedactResponse:
+    res = redact_pii(req.text)
+    return PIIRedactResponse(sanitized_text=res.sanitized_text, report=res.report)
+
+
+# ==============================================================================
+# UNIFIED `MY COMPANY` HUB (100% SYNCED 2-WAY WITH APP #2 ACCOUNTPILOT!)
+# ==============================================================================
+@app.get("/api/v1/suite/sync")
+async def get_suite_sync(
     user: AuthenticatedUser = Depends(resolve_user),
-) -> list[ServiceCatalogItem]:
-    """List per-user Product Catalog & Rate Card across all 5 Commercial Treatments."""
-    return catalog_store.list_items(user.user_id)
+    seller_ctx: SellerContextStore = Depends(get_seller_ctx),
+    mem_store: CumulativeMemoryStore = Depends(get_memory_store),
+) -> dict[str, Any]:
+    profile, prof_status = seller_ctx.get_profile_with_status(user.user_id, user.access_token)
+    rate_card, rc_src = seller_ctx.list_effective_rate_card(user.user_id, user.access_token)
+    kb_docs, kb_src = seller_ctx.list_company_documents(user.user_id, user.access_token)
+    memories, mem_status = mem_store.list_memories(user.user_id, user.access_token, limit=25)
+    return {
+        "seller_profile": profile.model_dump(),
+        "profile_sync_status": prof_status,
+        "rate_card_source": rc_src,
+        "rate_card_count": len(rate_card),
+        "rate_card": rate_card,
+        "kb_source": kb_src,
+        "kb_count": len(kb_docs),
+        "kb_documents": kb_docs,
+        "memory_sync_status": mem_status,
+        "memories_count": len(memories),
+        "memories": memories,
+    }
 
 
-@app.post("/api/v1/catalog", response_model=ServiceCatalogItem, tags=["Catalog"])
-async def upsert_catalog_item(
-    item: ServiceCatalogItem,
+@app.post("/api/v1/company/auto-research")
+async def auto_research_company(
+    req: CompanyAutoResearchRequest,
     user: AuthenticatedUser = Depends(resolve_user),
-) -> ServiceCatalogItem:
-    """Create or update a Product Catalog SKU manually (with Treatment, Billing Model, UoM & Pricing)."""
-    return catalog_store.upsert_item(user.user_id, item)
-
-
-@app.delete("/api/v1/catalog/{service_id}", tags=["Catalog"])
-async def delete_catalog_item(
-    service_id: str,
-    user: AuthenticatedUser = Depends(resolve_user),
-) -> dict[str, bool]:
-    deleted = catalog_store.delete_item(user.user_id, service_id)
-    if not deleted:
-        raise HTTPException(status_code=404, detail="SKU not found in your catalog.")
-    return {"deleted": True}
-
-
-@app.delete("/api/v1/catalog", tags=["Catalog"])
-async def clear_catalog_items(
-    user: AuthenticatedUser = Depends(resolve_user),
-) -> dict[str, int]:
-    """Remove all SKUs from the current user's isolated catalog."""
-    removed = catalog_store.clear_all_items(user.user_id)
-    return {"deleted_count": removed}
-
-
-@app.post("/api/v1/catalog/seed-starter", response_model=list[ServiceCatalogItem], tags=["Catalog"])
-async def seed_starter_catalog(
-    user: AuthenticatedUser = Depends(resolve_user),
-) -> list[ServiceCatalogItem]:
-    """Optionally load the 8 starter enterprise SKUs into an empty workspace."""
-    return catalog_store.seed_starter_items(user.user_id)
-
-
-@app.post("/api/v1/catalog/import", response_model=list[ServiceCatalogItem], tags=["Catalog"])
-async def import_catalog_pricelist_or_quotation(
-    file: UploadFile | None = File(default=None),
-    pasted_text: str = Form(default=""),
-    auto_save: bool = Form(default=False),
-    user: AuthenticatedUser = Depends(resolve_user),
-) -> list[ServiceCatalogItem]:
-    """Import pricing SKUs from Excel (.xlsx), CSV, PDF/DOCX quotation, or pasted quotation text."""
-    raw = await file.read() if file is not None else None
-    fname = file.filename if file is not None and file.filename else ""
+    vault: CredentialVault = Depends(get_vault),
+    seller_ctx: SellerContextStore = Depends(get_seller_ctx),
+    mem_store: CumulativeMemoryStore = Depends(get_memory_store),
+) -> dict[str, Any]:
+    creds = vault.get_decrypted_credentials(user.user_id, access_token=user.access_token)
     try:
-        parsed = parse_pricelist_or_quotation(filename=fname, raw_bytes=raw, pasted_text=pasted_text)
-    except Exception as exc:
-        raise HTTPException(status_code=400, detail=f"Failed to parse pricing source: {exc}") from exc
-
-    if not parsed:
-        raise HTTPException(
-            status_code=400,
-            detail="Tidak ditemukan baris item harga yang valid. Pastikan ada nama item & nominal (Rp/IDR) atau kolom pricelist.",
+        res = await asyncio.to_thread(
+            seller_ctx.auto_research_company_profile,
+            req.company_name,
+            req.website_url,
+            creds,
         )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=502, detail=f"Live AI Error: {exc}") from exc
 
-    if auto_save:
-        for item in parsed:
-            catalog_store.upsert_item(user.user_id, item)
-    return parsed
-
-
-@app.get("/api/v1/samples", response_model=list[SampleRFPSummary], tags=["Samples"])
-async def list_sample_rfps() -> list[SampleRFPSummary]:
-    return _load_sample_rfps()
-
-
-# --- Persistent Per-Project Thread History (v3.0) ---
-
-
-@app.get("/api/v1/projects", response_model=list[ProjectRecord], tags=["Projects"])
-async def list_projects(user: AuthenticatedUser = Depends(resolve_user)) -> list[ProjectRecord]:
-    """List persistent KAK/TOR/RFP project threads isolated to current user."""
-    return [ProjectRecord(**p) for p in project_store.list_projects(user.user_id)]
-
-
-@app.post("/api/v1/projects", response_model=ProjectRecord, tags=["Projects"])
-async def create_project(
-    payload: ProjectCreateRequest,
-    user: AuthenticatedUser = Depends(resolve_user),
-) -> ProjectRecord:
-    """Create a new persistent project thread for a KAK, TOR, RFP, or Email scoping deal."""
-    rec = project_store.create_project(
-        user_id=user.user_id,
-        title=payload.title,
-        client_label=payload.client_label,
-        input_type=payload.input_type,
-        output_language=payload.output_language,
-        currency=payload.currency,
-        brief_text=payload.brief_text,
+    saved, sync_status = seller_ctx.save_profile(user.user_id, res["seller_profile"], access_token=user.access_token)
+    mem_store.record_memory(
+        user.user_id,
+        "company_update",
+        f"Profil perusahaan diriset AI: {saved.company_name} ({saved.business_unit}) — Layanan: {', '.join(saved.core_offerings[:4])}",
+        company_name=saved.company_name,
+        access_token=user.access_token,
     )
-    return ProjectRecord(**rec)
+    return {
+        "seller_profile": saved.model_dump(),
+        "profile_sync_status": sync_status,
+        "model_used": res["model_used"],
+    }
 
 
-@app.get("/api/v1/projects/{project_id}", response_model=ProjectRecord, tags=["Projects"])
-async def get_project(
-    project_id: str,
+@app.put("/api/v1/company/profile")
+async def save_company_profile(
+    req: SellerCompanyProfile,
     user: AuthenticatedUser = Depends(resolve_user),
-) -> ProjectRecord:
-    rec = project_store.get_project(user.user_id, project_id)
-    if not rec:
-        raise HTTPException(status_code=404, detail="Project not found in your workspace.")
-    return ProjectRecord(**rec)
+    seller_ctx: SellerContextStore = Depends(get_seller_ctx),
+    mem_store: CumulativeMemoryStore = Depends(get_memory_store),
+) -> dict[str, Any]:
+    saved, sync_status = seller_ctx.save_profile(user.user_id, req, access_token=user.access_token)
+    if saved.company_name:
+        mem_store.record_memory(
+            user.user_id,
+            "company_update",
+            f"Profil perusahaan diperbarui: {saved.company_name} ({saved.business_unit})",
+            company_name=saved.company_name,
+            access_token=user.access_token,
+        )
+    return {"seller_profile": saved.model_dump(), "profile_sync_status": sync_status}
 
 
-@app.patch("/api/v1/projects/{project_id}", response_model=ProjectRecord, tags=["Projects"])
-async def update_project(
-    project_id: str,
-    payload: ProjectUpdateRequest,
+@app.post("/api/v1/company/documents")
+async def upload_company_documents(
+    files: list[UploadFile] = File(...),
     user: AuthenticatedUser = Depends(resolve_user),
-) -> ProjectRecord:
-    rec = project_store.update_project(
-        user_id=user.user_id,
-        project_id=project_id,
-        title=payload.title,
-        client_label=payload.client_label,
-        output_language=payload.output_language,
-        currency=payload.currency,
-        brief_text=payload.brief_text,
-        sources=[s.model_dump() for s in payload.sources] if payload.sources is not None else None,
-        blueprint=payload.blueprint.model_dump() if payload.blueprint is not None else None,
-    )
-    if not rec:
-        raise HTTPException(status_code=404, detail="Project not found in your workspace.")
-    return ProjectRecord(**rec)
-
-
-@app.delete("/api/v1/projects/{project_id}", tags=["Projects"])
-async def delete_project(
-    project_id: str,
-    user: AuthenticatedUser = Depends(resolve_user),
-) -> dict[str, bool]:
-    ok = project_store.delete_project(user.user_id, project_id)
-    if not ok:
-        raise HTTPException(status_code=404, detail="Project not found in your workspace.")
-    return {"deleted": True}
-
-
-# --- Multi-Format Document Ingestion ---
-
-
-@app.post("/api/v1/ingest", response_model=IngestResponse, tags=["Ingestion"])
-async def ingest_documents_endpoint(
-    pasted_text: str = Form(default=""),
-    files: list[UploadFile] = File(default=[]),
-) -> IngestResponse:
-    uploaded: list[tuple[str, bytes]] = []
+    seller_ctx: SellerContextStore = Depends(get_seller_ctx),
+    mem_store: CumulativeMemoryStore = Depends(get_memory_store),
+) -> dict[str, Any]:
+    added = []
     for f in files:
         raw = await f.read()
-        if raw:
-            uploaded.append((f.filename or "uploaded.txt", raw))
-    try:
-        bundle = ingest_inputs(pasted_text=pasted_text, uploaded_files=uploaded)
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-
-    return IngestResponse(
-        detected_input_mode=bundle.detected_input_mode,
-        sources=[
-            IngestedSourceSummary(
-                filename=s.filename,
-                source_type=s.source_type,
-                page_count=s.page_count,
-                char_count=s.char_count,
-                email_metadata=s.email_metadata,
-            )
-            for s in bundle.sources
-        ],
-        pii_report=bundle.pii_report,
-        sanitized_text=bundle.combined_sanitized_text,
-    )
+        doc = seller_ctx.add_company_document(user.user_id, f.filename or "company_doc.pdf", raw, user.access_token)
+        added.append(doc)
+        mem_store.record_memory(
+            user.user_id,
+            "company_update",
+            f"Dokumen RAG diunggah ({doc['filename']}): {doc.get('preview', '')[:200]}",
+            access_token=user.access_token,
+        )
+    docs, src = seller_ctx.list_company_documents(user.user_id, user.access_token)
+    return {"added": added, "kb_source": src, "kb_count": len(docs), "kb_documents": docs}
 
 
-# --- Dynamic Multi-User Knowledge Base (RAG Studio) ---
+@app.delete("/api/v1/company/documents/{doc_id}")
+async def delete_company_document(
+    doc_id: str,
+    user: AuthenticatedUser = Depends(resolve_user),
+    seller_ctx: SellerContextStore = Depends(get_seller_ctx),
+) -> dict[str, Any]:
+    ok = seller_ctx.delete_company_document(user.user_id, doc_id, user.access_token)
+    if not ok:
+        raise HTTPException(status_code=404, detail="Document not found.")
+    return {"deleted": True, "doc_id": doc_id}
 
 
-@app.get("/api/v1/kb/documents", response_model=list[KBDocumentSummary], tags=["Knowledge Base (RAG)"])
-async def list_kb_documents(user: AuthenticatedUser = Depends(resolve_user)) -> list[KBDocumentSummary]:
-    """List uploaded RAG documents isolated strictly to the current user."""
-    docs = kb_store.list_documents(user.user_id)
-    return [KBDocumentSummary(**d) for d in docs]
+@app.post("/api/v1/company/kb/search")
+async def search_company_kb(
+    req: KbSearchRequest,
+    user: AuthenticatedUser = Depends(resolve_user),
+    seller_ctx: SellerContextStore = Depends(get_seller_ctx),
+) -> dict[str, Any]:
+    hits = seller_ctx.search_kb_chunks(user.user_id, req.query, access_token=user.access_token, top_k=req.top_k)
+    return {"query": req.query, "count": len(hits), "hits": hits}
 
 
-@app.post("/api/v1/kb/documents", response_model=KBDocumentSummary, tags=["Knowledge Base (RAG)"])
-async def upload_kb_document(
+@app.post("/api/v1/company/catalog")
+async def add_company_catalog_item(
+    req: SellerCatalogItemCreate,
+    user: AuthenticatedUser = Depends(resolve_user),
+    seller_ctx: SellerContextStore = Depends(get_seller_ctx),
+) -> dict[str, Any]:
+    item = seller_ctx.add_catalog_item(user.user_id, req, user.access_token)
+    rc, src = seller_ctx.list_effective_rate_card(user.user_id, user.access_token)
+    return {"item": item, "rate_card_source": src, "rate_card_count": len(rc), "rate_card": rc}
+
+
+@app.post("/api/v1/company/catalog/bulk")
+async def add_company_catalog_bulk(
+    req: CatalogBulkSaveRequest,
+    user: AuthenticatedUser = Depends(resolve_user),
+    seller_ctx: SellerContextStore = Depends(get_seller_ctx),
+) -> dict[str, Any]:
+    saved = [seller_ctx.add_catalog_item(user.user_id, item, user.access_token) for item in req.items]
+    rc, src = seller_ctx.list_effective_rate_card(user.user_id, user.access_token)
+    return {"saved_count": len(saved), "rate_card_source": src, "rate_card_count": len(rc), "rate_card": rc}
+
+
+@app.delete("/api/v1/company/catalog/{service_id}")
+async def delete_company_catalog_item(
+    service_id: str,
+    user: AuthenticatedUser = Depends(resolve_user),
+    seller_ctx: SellerContextStore = Depends(get_seller_ctx),
+) -> dict[str, Any]:
+    ok = seller_ctx.delete_catalog_item(user.user_id, service_id, user.access_token)
+    if not ok:
+        raise HTTPException(status_code=404, detail="SKU not found.")
+    return {"deleted": True, "service_id": service_id}
+
+
+@app.post("/api/v1/company/catalog/extract-file")
+async def extract_catalog_from_file(
     file: UploadFile = File(...),
-    embedding_mode: Literal["local_free", "byok_api"] = Form(default="local_free"),
-    api_provider: Literal["gemini", "openai"] = Form(default="gemini"),
-    api_key_override: str = Form(default=""),
     user: AuthenticatedUser = Depends(resolve_user),
-) -> KBDocumentSummary:
-    """Upload a custom PDF/DOCX/TXT reference document into the user's isolated RAG Knowledge Base."""
-    if not user.is_authenticated and embedding_mode == "byok_api" and not api_key_override:
-        raise HTTPException(
-            status_code=401,
-            detail="Login diperlukan untuk menggunakan BYOK API Embedding tersimpan, atau pilih mode 'local_free'.",
-        )
+    vault: CredentialVault = Depends(get_vault),
+    seller_ctx: SellerContextStore = Depends(get_seller_ctx),
+) -> dict[str, Any]:
     raw = await file.read()
-    if not raw:
-        raise HTTPException(status_code=400, detail="File kosong tidak dapat diindeks.")
-
-    vault_creds = cred_vault.get_decrypted_credentials(user.user_id) if user.is_authenticated else {}
-    effective_key = api_key_override.strip() or (
-        vault_creds.get("gemini_api_key", "") if api_provider == "gemini" else vault_creds.get("openai_api_key", "")
-    )
+    creds = vault.get_decrypted_credentials(user.user_id, access_token=user.access_token)
     try:
-        doc = await kb_store.ingest_document(
-            user_id=user.user_id,
-            filename=file.filename or "reference.txt",
+        return await asyncio.to_thread(
+            seller_ctx.extract_catalog_items_universal,
+            filename=file.filename or "pricelist.pdf",
             raw_bytes=raw,
-            embedding_mode=embedding_mode,
-            api_provider=api_provider,
-            api_key=effective_key,
-            openai_base_url=vault_creds.get("openai_base_url", "https://api.openai.com/v1"),
+            user_creds=creds,
         )
-        return KBDocumentSummary(**doc)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
-    except Exception as exc:
-        raise HTTPException(status_code=502, detail=f"Indexing failed: {exc}") from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
-@app.delete("/api/v1/kb/documents/{doc_id}", tags=["Knowledge Base (RAG)"])
-async def delete_kb_document(doc_id: str, user: AuthenticatedUser = Depends(resolve_user)) -> dict[str, bool]:
-    deleted = kb_store.delete_document(user.user_id, doc_id)
-    if not deleted:
-        raise HTTPException(status_code=404, detail="Document not found in your workspace.")
-    return {"deleted": True}
-
-
-@app.post("/api/v1/kb/search", response_model=list[KBCitationHit], tags=["Knowledge Base (RAG)"])
-async def search_kb_documents(
-    payload: KBSearchRequest,
+@app.post("/api/v1/company/catalog/extract-text")
+async def extract_catalog_from_text(
+    req: CatalogExtractTextRequest,
     user: AuthenticatedUser = Depends(resolve_user),
-) -> list[KBCitationHit]:
-    """RAG Hit Testing — verify chunk retrieval scores across user's uploaded documents."""
-    vault_creds = cred_vault.get_decrypted_credentials(user.user_id) if user.is_authenticated else {}
-    provider = "gemini" if vault_creds.get("default_provider", "gemini") == "gemini" else "openai"
-    key = vault_creds.get("gemini_api_key", "") if provider == "gemini" else vault_creds.get("openai_api_key", "")
-    hits = await kb_store.search(
-        user_id=user.user_id,
-        query=payload.query,
-        top_k=payload.top_k,
-        api_provider=provider,
-        api_key=key,
-        openai_base_url=vault_creds.get("openai_base_url", "https://api.openai.com/v1"),
-    )
-    return [KBCitationHit(**h.__dict__) for h in hits]
+    vault: CredentialVault = Depends(get_vault),
+    seller_ctx: SellerContextStore = Depends(get_seller_ctx),
+) -> dict[str, Any]:
+    creds = vault.get_decrypted_credentials(user.user_id, access_token=user.access_token)
+    try:
+        return await asyncio.to_thread(
+            seller_ctx.extract_catalog_items_universal,
+            pasted_text=req.text,
+            filename=req.source_name,
+            user_creds=creds,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
-# --- Multi-User Encrypted BYOK Credential Vault ---
+@app.get("/api/v1/memory")
+async def list_ai_memory(
+    user: AuthenticatedUser = Depends(resolve_user),
+    mem_store: CumulativeMemoryStore = Depends(get_memory_store),
+) -> dict[str, Any]:
+    items, status = mem_store.list_memories(user.user_id, user.access_token, limit=30)
+    return {"memories": items, "count": len(items), "sync_status": status}
 
 
-@app.get("/api/v1/credentials", response_model=MaskedCredentialsResponse, tags=["BYOK Security Vault"])
-async def get_my_credentials(user: AuthenticatedUser = Depends(resolve_user)) -> MaskedCredentialsResponse:
-    """Return safe masked BYOK metadata (zero plaintext secrets ever leave the server)."""
+@app.delete("/api/v1/memory/{memory_id}")
+async def delete_ai_memory(
+    memory_id: str,
+    user: AuthenticatedUser = Depends(resolve_user),
+    mem_store: CumulativeMemoryStore = Depends(get_memory_store),
+) -> dict[str, Any]:
+    mem_store.delete_memory(user.user_id, memory_id, user.access_token)
+    return {"deleted": True, "memory_id": memory_id}
+
+
+# ==============================================================================
+# SHARED ENCRYPTED BYOK VAULT (VERTEX AI + GEMINI + OPENAI + LIVE MODEL SCAN)
+# ==============================================================================
+@app.get("/api/v1/vault")
+async def get_vault_summary(
+    user: AuthenticatedUser = Depends(resolve_user),
+    vault: CredentialVault = Depends(get_vault),
+) -> dict[str, Any]:
+    return vault.get_masked_summary(user.user_id, access_token=user.access_token)
+
+
+@app.post("/api/v1/vault")
+async def save_vault(
+    req: ByokVaultSaveRequest,
+    user: AuthenticatedUser = Depends(resolve_user),
+    vault: CredentialVault = Depends(get_vault),
+) -> dict[str, Any]:
     if not user.is_authenticated:
-        return MaskedCredentialsResponse(
+        raise HTTPException(status_code=401, detail="Sign in with Supabase Auth to store personal encrypted BYOK credentials.")
+    try:
+        return vault.save_credentials(
             user_id=user.user_id,
-            is_authenticated=False,
-            default_provider="gemini",
-            embedding_mode="local_free",
-            has_gemini_key=False,
-            gemini_key_masked="",
-            gemini_model="gemini-2.5-flash",
-            has_openai_key=False,
-            openai_key_masked="",
-            openai_base_url="https://api.openai.com/v1",
-            openai_model="gpt-4o-mini",
+            access_token=user.access_token,
+            default_provider=req.default_provider,
+            embedding_mode=req.embedding_mode,
+            gemini_api_key=req.gemini_api_key,
+            openai_api_key=req.openai_api_key,
+            openai_base_url=req.openai_base_url,
+            gemini_model=req.gemini_model,
+            openai_model=req.openai_model,
+            vertex_service_account_json=req.vertex_service_account_json,
+            vertex_project_id=req.vertex_project_id,
+            vertex_location=req.vertex_location,
+            vertex_model=req.vertex_model,
         )
-    summary = cred_vault.get_masked_summary(user.user_id)
-    return MaskedCredentialsResponse(**summary, is_authenticated=True)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
-@app.put("/api/v1/credentials", response_model=MaskedCredentialsResponse, tags=["BYOK Security Vault"])
-async def save_my_credentials(
-    payload: SaveCredentialsRequest,
+@app.post("/api/v1/vault/models")
+async def scan_vault_models(
+    req: VaultModelScanRequest,
     user: AuthenticatedUser = Depends(resolve_user),
-) -> MaskedCredentialsResponse:
-    """Encrypt (AES-256 Fernet) and store BYOK API keys strictly for the authenticated user."""
+    vault: CredentialVault = Depends(get_vault),
+) -> dict[str, Any]:
     if not user.is_authenticated:
-        raise HTTPException(
-            status_code=401,
-            detail="Harap login terlebih dahulu untuk menyimpan BYOK API Key & Credential secara aman.",
-        )
-    summary = cred_vault.save_credentials(
-        user_id=user.user_id,
-        default_provider=payload.default_provider,
-        embedding_mode=payload.embedding_mode,
-        gemini_api_key=payload.gemini_api_key,
-        openai_api_key=payload.openai_api_key,
-        openai_base_url=payload.openai_base_url,
-        gemini_model=payload.gemini_model,
-        openai_model=payload.openai_model,
-    )
-    return MaskedCredentialsResponse(**summary, is_authenticated=True)
+        raise HTTPException(status_code=401, detail="Sign in with Supabase Auth to scan models with your personal credentials.")
+    creds = vault.get_decrypted_credentials(user.user_id, access_token=user.access_token)
+    if req.provider == "vertex":
+        eff_sa = (req.vertex_service_account_json or "").strip() or creds.get("vertex_service_account_json", "")
+        eff_proj = (req.vertex_project_id or "").strip() or creds.get("vertex_project_id", "")
+        eff_loc = (req.vertex_location or "").strip() or creds.get("vertex_location", "global")
+        if not eff_sa:
+            raise HTTPException(status_code=400, detail="Upload atau paste Service Account JSON Google Cloud terlebih dahulu.")
+        try:
+            models = discover_available_models("vertex", "", vertex_service_account_json=eff_sa, vertex_project_id=eff_proj, vertex_location=eff_loc)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return {"provider": "vertex", "count": len(models), "models": models}
+
+    if req.provider == "gemini":
+        effective_key = (req.api_key or "").strip() or creds.get("gemini_api_key", "")
+        effective_base = ""
+    else:
+        effective_key = (req.api_key or "").strip() or creds.get("openai_api_key", "")
+        effective_base = (req.openai_base_url or "").strip() or creds.get("openai_base_url") or "https://api.openai.com/v1"
+
+    if not effective_key:
+        raise HTTPException(status_code=400, detail="Paste an API key first before scanning models.")
+    try:
+        models = discover_available_models(req.provider, effective_key, effective_base)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"provider": req.provider, "count": len(models), "models": models}
 
 
-@app.delete("/api/v1/credentials", tags=["BYOK Security Vault"])
-async def clear_my_credentials(user: AuthenticatedUser = Depends(resolve_user)) -> dict[str, bool]:
+@app.delete("/api/v1/vault")
+async def clear_vault(
+    user: AuthenticatedUser = Depends(resolve_user),
+    vault: CredentialVault = Depends(get_vault),
+) -> dict[str, Any]:
     if not user.is_authenticated:
         raise HTTPException(status_code=401, detail="Authentication required.")
-    cred_vault.delete_credentials(user.user_id)
+    vault.delete_credentials(user.user_id, access_token=user.access_token)
     return {"cleared": True}
 
 
-# --- Guardrails, Solutioning & Financials ---
-
-
-@app.post("/api/v1/guardrail/redact", response_model=PIIRedactResponse, tags=["Guardrails"])
-async def run_pii_guardrail(payload: PIIRedactRequest) -> PIIRedactResponse:
-    result = redact_pii(payload.text)
-    return PIIRedactResponse(sanitized_text=result.sanitized_text, report=result.report)
-
-
-@app.post("/api/v1/analyze", response_model=SolutionBlueprintResponse, tags=["Solutioning"])
-async def analyze_rfp_endpoint(
-    payload: AnalyzeRFPRequest,
+# ==============================================================================
+# RFP PROJECTS, MULTI-FORMAT INGESTION, SSE ANALYSIS & FLEXIBLE BOQ BUILDER
+# ==============================================================================
+@app.get("/api/v1/projects")
+async def list_projects(
     user: AuthenticatedUser = Depends(resolve_user),
-) -> SolutionBlueprintResponse:
-    """Analyze RFP/KAK/TOR/Email using Hybrid Catalog + User's Dynamic Knowledge Base."""
-    if payload.mode == "live" and not user.is_authenticated and not payload.api_key_override:
-        raise HTTPException(
-            status_code=401,
-            detail="Mode Live LLM membutuhkan Login (Supabase / Workspace Auth) atau BYOK API key pribadi.",
+    store: ProjectStore = Depends(get_project_store),
+) -> dict[str, Any]:
+    projects = store.list_projects(user.user_id, access_token=user.access_token)
+    metrics = store.compute_metrics(projects)
+    return {
+        "projects": [p.model_dump() for p in projects],
+        "metrics": metrics.model_dump(),
+    }
+
+
+@app.post("/api/v1/projects")
+async def create_project(
+    req: ProjectCreateRequest,
+    user: AuthenticatedUser = Depends(resolve_user),
+    store: ProjectStore = Depends(get_project_store),
+) -> dict[str, Any]:
+    sources = []
+    if req.brief_text.strip():
+        sources.append({"filename": "initial-brief.txt", "source_type": req.input_type, "page_count": 1, "char_count": len(req.brief_text), "excerpt": req.brief_text[:280]})
+    rec = store.create_project(
+        user_id=user.user_id,
+        title=req.title,
+        client_label=req.client_label,
+        input_type=req.input_type,
+        output_language=req.output_language,
+        currency=req.currency,
+        brief_text=req.brief_text,
+        sources=sources,
+        access_token=user.access_token,
+    )
+    return {"project": rec.model_dump()}
+
+
+@app.get("/api/v1/projects/{project_id}")
+async def get_project(
+    project_id: str,
+    user: AuthenticatedUser = Depends(resolve_user),
+    store: ProjectStore = Depends(get_project_store),
+) -> dict[str, Any]:
+    rec = store.get_project(user.user_id, project_id, access_token=user.access_token)
+    if not rec:
+        raise HTTPException(status_code=404, detail="RFP project not found.")
+    return {"project": rec.model_dump()}
+
+
+@app.delete("/api/v1/projects/{project_id}")
+async def delete_project(
+    project_id: str,
+    user: AuthenticatedUser = Depends(resolve_user),
+    store: ProjectStore = Depends(get_project_store),
+) -> dict[str, Any]:
+    ok = store.delete_project(user.user_id, project_id, access_token=user.access_token)
+    if not ok:
+        raise HTTPException(status_code=404, detail="RFP project not found.")
+    return {"deleted": True, "project_id": project_id}
+
+
+@app.post("/api/v1/projects/{project_id}/sources/upload")
+async def upload_project_sources(
+    project_id: str,
+    files: list[UploadFile] = File(...),
+    user: AuthenticatedUser = Depends(resolve_user),
+    store: ProjectStore = Depends(get_project_store),
+    mem_store: CumulativeMemoryStore = Depends(get_memory_store),
+) -> dict[str, Any]:
+    proj = store.get_project(user.user_id, project_id, access_token=user.access_token)
+    if not proj:
+        raise HTTPException(status_code=404, detail="RFP project not found.")
+
+    new_sources = list(proj.sources)
+    appended_chunks: list[str] = []
+    processed_names: list[str] = []
+    for f in files:
+        raw = await f.read()
+        fname = f.filename or "rfp_doc.pdf"
+        try:
+            src = extract_uploaded_file(fname, raw)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        processed_names.append(fname)
+        new_sources.append(
+            {
+                "filename": src.filename,
+                "source_type": src.source_type,
+                "page_count": src.page_count,
+                "char_count": src.char_count,
+                "excerpt": src.extracted_text[:280],
+            }
         )
-    catalog = catalog_store.list_items(user.user_id)
-    if not catalog:
-        # Fallback to baseline catalog ONLY during analysis if user hasn't added SKUs yet
-        catalog = _load_catalog()
-    vault_creds = cred_vault.get_decrypted_credentials(user.user_id) if user.is_authenticated else {}
+        appended_chunks.append(f"\n\n=== DOKUMEN: {src.filename} ({src.source_type.upper()}) ===\n{src.extracted_text}")
+
+    next_brief = (proj.brief_text + "".join(appended_chunks)).strip()[:120000]
+    updated = store.update_project(
+        user.user_id,
+        project_id,
+        brief_text=next_brief,
+        sources=new_sources,
+        access_token=user.access_token,
+    )
+    mem_store.record_memory(
+        user.user_id,
+        "rfp_document",
+        f"Dokumen KAK/TOR ({', '.join(processed_names)}) diunggah ke proyek {proj.title}",
+        account_id=project_id,
+        company_name=proj.client_label or proj.title,
+        access_token=user.access_token,
+    )
+    return {"files_processed": processed_names, "project": updated.model_dump() if updated else proj.model_dump()}
+
+
+@app.post("/api/v1/projects/{project_id}/sources/note")
+async def add_project_note(
+    project_id: str,
+    req: ProjectNoteRequest,
+    user: AuthenticatedUser = Depends(resolve_user),
+    store: ProjectStore = Depends(get_project_store),
+    mem_store: CumulativeMemoryStore = Depends(get_memory_store),
+) -> dict[str, Any]:
+    proj = store.get_project(user.user_id, project_id, access_token=user.access_token)
+    if not proj:
+        raise HTTPException(status_code=404, detail="RFP project not found.")
+    new_sources = [
+        *proj.sources,
+        {
+            "filename": req.title,
+            "source_type": "note",
+            "page_count": 1,
+            "char_count": len(req.content),
+            "excerpt": req.content[:280],
+        },
+    ]
+    next_brief = (proj.brief_text + f"\n\n=== CATATAN: {req.title} ===\n{req.content.strip()}").strip()[:120000]
+    updated = store.update_project(
+        user.user_id,
+        project_id,
+        brief_text=next_brief,
+        sources=new_sources,
+        access_token=user.access_token,
+    )
+    mem_store.record_memory(
+        user.user_id,
+        "field_intel",
+        f"Catatan proyek RFP {proj.client_label or proj.title} ({req.title}): {req.content.strip()[:260]}",
+        account_id=project_id,
+        company_name=proj.client_label or proj.title,
+        access_token=user.access_token,
+    )
+    return {"project": updated.model_dump() if updated else proj.model_dump()}
+
+
+async def _run_project_analysis_core(
+    *,
+    proj: Any,
+    user: AuthenticatedUser,
+    effective_mode: ExecutionMode,
+    strict_live: bool,
+    user_creds: dict[str, str],
+    contract_months: int,
+    discount_pct: float,
+    architect_note: str,
+    store: ProjectStore,
+    seller_ctx: SellerContextStore,
+    mem_store: CumulativeMemoryStore,
+    progress_cb: Any = None,
+) -> dict[str, Any]:
+    rate_card, _ = seller_ctx.list_effective_rate_card(user.user_id, user.access_token)
+    seller_profile = seller_ctx.get_profile(user.user_id, user.access_token)
+    rag_query = f"{proj.title} {proj.client_label} {proj.brief_text[:600]} {architect_note}"
+    seller_docs_ctx = seller_ctx.get_company_docs_prompt_context(
+        user.user_id, query=rag_query, access_token=user.access_token, top_k=8
+    )
+    db_mem_ctx, mem_sources = mem_store.build_unified_db_context(
+        user_id=user.user_id,
+        project_id=proj.id,
+        client_label=proj.client_label or proj.title,
+        access_token=user.access_token,
+    )
+    analysis = await asyncio.to_thread(
+        execute_rfp_pipeline,
+        project=proj,
+        rate_card=rate_card,
+        seller_profile=seller_profile,
+        seller_docs_context=seller_docs_ctx,
+        db_memory_context=db_mem_ctx,
+        memory_sources_used=mem_sources,
+        execution_mode=effective_mode,
+        user_creds=user_creds,
+        contract_months=contract_months,
+        discount_pct=discount_pct,
+        architect_note=architect_note,
+        strict_live=strict_live,
+        progress_cb=progress_cb,
+    )
+    updated = store.update_project(
+        user.user_id,
+        proj.id,
+        client_label=proj.client_label or analysis.client_profile_summary[:60] or proj.title,
+        output_language=analysis.output_language,
+        currency=analysis.currency,
+        analysis=analysis,
+        access_token=user.access_token,
+    )
+    mem_store.record_memory(
+        user.user_id,
+        "rfp_analysis",
+        f"RFP {proj.title} ({analysis.detected_industry}): Net Rp {analysis.net_tco_idr/1e9:.2f}M ({analysis.contract_months} bln, Margin {analysis.blended_margin_pct:.1f}%), Readiness {analysis.bid_readiness_score}/100",
+        account_id=proj.id,
+        company_name=proj.client_label or proj.title,
+        industry=analysis.detected_industry,
+        access_token=user.access_token,
+    )
+    return {"project": updated.model_dump() if updated else proj.model_dump(), "analysis": analysis.model_dump()}
+
+
+@app.post("/api/v1/projects/{project_id}/analyze")
+async def analyze_project_sync(
+    project_id: str,
+    req: ProjectAnalyzeRequest,
+    user: AuthenticatedUser = Depends(resolve_user),
+    store: ProjectStore = Depends(get_project_store),
+    vault: CredentialVault = Depends(get_vault),
+    seller_ctx: SellerContextStore = Depends(get_seller_ctx),
+    mem_store: CumulativeMemoryStore = Depends(get_memory_store),
+) -> dict[str, Any]:
+    proj = store.get_project(user.user_id, project_id, access_token=user.access_token)
+    if not proj:
+        raise HTTPException(status_code=404, detail="RFP project not found.")
+    effective_mode, strict_live, user_creds = _resolve_execution_policy(req.execution_mode, user, vault)
+    proj = store.update_project(
+        user.user_id, project_id, output_language=req.output_language, currency=req.currency, access_token=user.access_token
+    ) or proj
+    eff_months = req.contract_months or (proj.analysis.contract_months if proj.analysis else 36)
+    eff_disc = req.discount_pct if req.discount_pct is not None else (proj.analysis.discount_pct if proj.analysis else 0.0)
     try:
-        return await analyze_rfp(
-            request=payload,
-            catalog=catalog,
-            user_id=user.user_id,
-            kb_store=kb_store,
-            vault_creds=vault_creds,
+        return await _run_project_analysis_core(
+            proj=proj,
+            user=user,
+            effective_mode=effective_mode,
+            strict_live=strict_live,
+            user_creds=user_creds,
+            contract_months=eff_months,
+            discount_pct=eff_disc,
+            architect_note=req.architect_note,
+            store=store,
+            seller_ctx=seller_ctx,
+            mem_store=mem_store,
         )
+    except RuntimeError as exc:
+        raise HTTPException(status_code=502, detail=f"Live AI Error: {exc}") from exc
+
+
+@app.post("/api/v1/projects/{project_id}/analyze-stream")
+async def analyze_project_stream(
+    project_id: str,
+    req: ProjectAnalyzeRequest,
+    user: AuthenticatedUser = Depends(resolve_user),
+    store: ProjectStore = Depends(get_project_store),
+    vault: CredentialVault = Depends(get_vault),
+    seller_ctx: SellerContextStore = Depends(get_seller_ctx),
+    mem_store: CumulativeMemoryStore = Depends(get_memory_store),
+) -> StreamingResponse:
+    proj = store.get_project(user.user_id, project_id, access_token=user.access_token)
+    if not proj:
+        raise HTTPException(status_code=404, detail="RFP project not found.")
+    effective_mode, strict_live, user_creds = _resolve_execution_policy(req.execution_mode, user, vault)
+    proj = store.update_project(
+        user.user_id, project_id, output_language=req.output_language, currency=req.currency, access_token=user.access_token
+    ) or proj
+    eff_months = req.contract_months or (proj.analysis.contract_months if proj.analysis else 36)
+    eff_disc = req.discount_pct if req.discount_pct is not None else (proj.analysis.discount_pct if proj.analysis else 0.0)
+
+    queue: asyncio.Queue[dict[str, Any] | None] = asyncio.Queue()
+    loop = asyncio.get_running_loop()
+    t0 = time.perf_counter()
+
+    def _cb(step: str, status: str, message: str, detail: str = "") -> None:
+        loop.call_soon_threadsafe(
+            queue.put_nowait,
+            {"type": "progress", "step": step, "status": status, "message": message, "detail": detail, "elapsed_s": round(time.perf_counter() - t0, 1)},
+        )
+
+    async def _worker() -> None:
+        try:
+            _cb("intake", "done", f"Memuat {len(proj.sources)} sumber KAK/TOR & konteks perusahaan", detail=proj.title)
+            result = await _run_project_analysis_core(
+                proj=proj,
+                user=user,
+                effective_mode=effective_mode,
+                strict_live=strict_live,
+                user_creds=user_creds,
+                contract_months=eff_months,
+                discount_pct=eff_disc,
+                architect_note=req.architect_note,
+                store=store,
+                seller_ctx=seller_ctx,
+                mem_store=mem_store,
+                progress_cb=_cb,
+            )
+            await queue.put({"type": "complete", "elapsed_s": round(time.perf_counter() - t0, 1), "payload": result})
+        except Exception as exc:
+            await queue.put({"type": "error", "message": str(exc)})
+        finally:
+            await queue.put(None)
+
+    async def _gen():
+        task = asyncio.create_task(_worker())
+        try:
+            while True:
+                try:
+                    item = await asyncio.wait_for(queue.get(), timeout=3.0)
+                except asyncio.TimeoutError:
+                    yield f"data: {json.dumps({'type': 'heartbeat', 'elapsed_s': round(time.perf_counter() - t0, 1)})}\n\n"
+                    continue
+                if item is None:
+                    break
+                yield f"data: {json.dumps(item, ensure_ascii=False)}\n\n"
+        finally:
+            if not task.done():
+                task.cancel()
+
+    return StreamingResponse(_gen(), media_type="text/event-stream", headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+
+@app.post("/api/v1/projects/launch-stream")
+async def launch_project_stream(
+    req: ProjectQuickLaunchRequest,
+    user: AuthenticatedUser = Depends(resolve_user),
+    store: ProjectStore = Depends(get_project_store),
+    vault: CredentialVault = Depends(get_vault),
+    seller_ctx: SellerContextStore = Depends(get_seller_ctx),
+    mem_store: CumulativeMemoryStore = Depends(get_memory_store),
+) -> StreamingResponse:
+    """1-Box Zero-Friction RFP Launch + Real-Time SSE Progress Stream."""
+    effective_mode, strict_live, user_creds = _resolve_execution_policy(req.execution_mode, user, vault)
+    queue: asyncio.Queue[dict[str, Any] | None] = asyncio.Queue()
+    loop = asyncio.get_running_loop()
+    t0 = time.perf_counter()
+
+    def _cb(step: str, status: str, message: str, detail: str = "") -> None:
+        loop.call_soon_threadsafe(
+            queue.put_nowait,
+            {"type": "progress", "step": step, "status": status, "message": message, "detail": detail, "elapsed_s": round(time.perf_counter() - t0, 1)},
+        )
+
+    async def _worker() -> None:
+        try:
+            _cb("intake", "running", f"Membuat workspace RFP & memindai PII untuk '{req.title}'...")
+            brief = req.brief_text.strip() or f"Permintaan solusi enterprise: {req.title} untuk klien {req.client_label or req.title}."
+            sources = [{"filename": "brief-input.txt", "source_type": req.input_type, "page_count": 1, "char_count": len(brief), "excerpt": brief[:280]}]
+            proj = store.create_project(
+                user_id=user.user_id,
+                title=req.title,
+                client_label=req.client_label or req.title,
+                input_type=req.input_type,
+                output_language=req.output_language,
+                currency=req.currency,
+                brief_text=brief,
+                sources=sources,
+                access_token=user.access_token,
+            )
+            _cb("intake", "done", "Workspace dibuat & brief KAK/TOR siap dianalisis", detail=proj.id)
+            result = await _run_project_analysis_core(
+                proj=proj,
+                user=user,
+                effective_mode=effective_mode,
+                strict_live=strict_live,
+                user_creds=user_creds,
+                contract_months=req.contract_months,
+                discount_pct=req.discount_pct,
+                architect_note="",
+                store=store,
+                seller_ctx=seller_ctx,
+                mem_store=mem_store,
+                progress_cb=_cb,
+            )
+            await queue.put({"type": "complete", "elapsed_s": round(time.perf_counter() - t0, 1), "payload": result})
+        except Exception as exc:
+            await queue.put({"type": "error", "message": str(exc)})
+        finally:
+            await queue.put(None)
+
+    async def _gen():
+        task = asyncio.create_task(_worker())
+        try:
+            while True:
+                try:
+                    item = await asyncio.wait_for(queue.get(), timeout=3.0)
+                except asyncio.TimeoutError:
+                    yield f"data: {json.dumps({'type': 'heartbeat', 'elapsed_s': round(time.perf_counter() - t0, 1)})}\n\n"
+                    continue
+                if item is None:
+                    break
+                yield f"data: {json.dumps(item, ensure_ascii=False)}\n\n"
+        finally:
+            if not task.done():
+                task.cancel()
+
+    return StreamingResponse(_gen(), media_type="text/event-stream", headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+
+@app.post("/api/v1/projects/launch-with-files")
+async def launch_project_with_files(
+    title: str = Form(...),
+    client_label: str = Form(default=""),
+    brief_text: str = Form(default=""),
+    input_type: str = Form(default="kak"),
+    execution_mode: ExecutionMode = Form(default="free_python"),
+    output_language: str = Form(default="id"),
+    currency: str = Form(default="IDR"),
+    contract_months: int = Form(default=36),
+    discount_pct: float = Form(default=0.0),
+    files: list[UploadFile] = File(default=[]),
+    user: AuthenticatedUser = Depends(resolve_user),
+    store: ProjectStore = Depends(get_project_store),
+    vault: CredentialVault = Depends(get_vault),
+    seller_ctx: SellerContextStore = Depends(get_seller_ctx),
+    mem_store: CumulativeMemoryStore = Depends(get_memory_store),
+) -> dict[str, Any]:
+    effective_mode, strict_live, user_creds = _resolve_execution_policy(execution_mode, user, vault)
+    file_tuples: list[tuple[str, bytes]] = []
+    for f in files:
+        file_tuples.append((f.filename or "rfp.pdf", await f.read()))
+    try:
+        bundle = ingest_inputs(pasted_text=brief_text, uploaded_files=file_tuples)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
-    except Exception as exc:
-        raise HTTPException(status_code=502, detail=f"Synthesis failed: {exc}") from exc
 
-
-@app.post("/api/v1/tco/simulate", response_model=TCOBreakdown, tags=["Financials"])
-async def simulate_tco_endpoint(
-    payload: TCOSimulateRequest,
-    user: AuthenticatedUser = Depends(resolve_user),
-) -> TCOBreakdown:
-    catalog = catalog_store.list_items(user.user_id)
-    if not catalog:
-        catalog = _load_catalog()
-    catalog_by_id = {item.service_id: item for item in catalog}
-    invalid_ids = [item.service_id for item in payload.items if item.service_id not in catalog_by_id]
-    if invalid_ids:
-        raise HTTPException(status_code=404, detail=f"Unknown service_id(s): {', '.join(invalid_ids)}")
-    return calculate_tco_model(
-        catalog_by_id=catalog_by_id,
-        sizing_items=payload.items,
-        currency=payload.currency,
-        output_language=payload.output_language,
-        usd_to_idr_rate=payload.usd_to_idr_rate,
-        contract_months=payload.contract_months,
-        discount_pct=payload.discount_pct,
-        estimated_annual_client_savings=payload.estimated_annual_client_savings,
-        budget_ceiling=payload.budget_ceiling,
+    sources = [
+        {
+            "filename": s.filename,
+            "source_type": s.source_type,
+            "page_count": s.page_count,
+            "char_count": s.char_count,
+            "excerpt": s.extracted_text[:280],
+        }
+        for s in bundle.sources
+    ]
+    proj = store.create_project(
+        user_id=user.user_id,
+        title=title.strip() or (file_tuples[0][0] if file_tuples else "New Enterprise RFP"),
+        client_label=client_label.strip() or title.strip(),
+        input_type=input_type,
+        output_language="en" if output_language == "en" else "id",
+        currency="USD" if currency == "USD" else "IDR",
+        brief_text=bundle.combined_raw_text[:120000],
+        sources=sources,
+        access_token=user.access_token,
     )
+    try:
+        return await _run_project_analysis_core(
+            proj=proj,
+            user=user,
+            effective_mode=effective_mode,
+            strict_live=strict_live,
+            user_creds=user_creds,
+            contract_months=contract_months,
+            discount_pct=discount_pct,
+            architect_note="",
+            store=store,
+            seller_ctx=seller_ctx,
+            mem_store=mem_store,
+        )
+    except RuntimeError as exc:
+        raise HTTPException(status_code=502, detail=f"Live AI Error: {exc}") from exc
 
 
-# --- Multi-Format Deliverables Export ---
+@app.put("/api/v1/projects/{project_id}/boq-builder")
+async def save_boq_builder(
+    project_id: str,
+    req: BoqBuilderSaveRequest,
+    user: AuthenticatedUser = Depends(resolve_user),
+    store: ProjectStore = Depends(get_project_store),
+    mem_store: CumulativeMemoryStore = Depends(get_memory_store),
+) -> dict[str, Any]:
+    """Flexible Commercial BoQ & Deal Desk Builder: change months, discount %, margin, add/remove items & teach AI."""
+    proj = store.get_project(user.user_id, project_id, access_token=user.access_token)
+    if not proj or not proj.analysis:
+        raise HTTPException(status_code=404, detail="Analyzed RFP project not found.")
+
+    rebuilt = rebuild_boq_commercial(
+        proj.analysis,
+        project_title=proj.title,
+        client_label=proj.client_label or proj.title,
+        contract_months=req.contract_months,
+        discount_pct=req.discount_pct,
+        items=req.items,
+    )
+    updated = store.update_project(user.user_id, project_id, analysis=rebuilt, access_token=user.access_token)
+    yrs = f"{req.contract_months // 12} thn" if req.contract_months % 12 == 0 else f"{req.contract_months} bln"
+    items_desc = "; ".join(f"{b.solution_name} ({b.unit_count:g} {b.unit_label}, OTC Rp {b.unit_otc_idr:,.0f}, MRC Rp {b.unit_monthly_idr:,.0f}/bln)" for b in rebuilt.boq_items[:5])
+    mem_store.record_memory(
+        user.user_id,
+        "boq_correction",
+        f"BoQ Deal Desk {proj.client_label or proj.title} ({yrs}, Diskon {req.discount_pct}%, Margin {rebuilt.blended_margin_pct:.1f}%): {items_desc} -> Net Rp {rebuilt.net_tco_idr/1e9:.2f}M",
+        account_id=project_id,
+        company_name=proj.client_label or proj.title,
+        industry=rebuilt.detected_industry,
+        detail={"contract_months": req.contract_months, "discount_pct": req.discount_pct, "net_tco_idr": rebuilt.net_tco_idr},
+        access_token=user.access_token,
+    )
+    return {"project": updated.model_dump() if updated else proj.model_dump(), "analysis": rebuilt.model_dump()}
 
 
-@app.post("/api/v1/export/markdown", response_class=PlainTextResponse, tags=["Export"])
-async def export_blueprint_markdown(blueprint: SolutionBlueprintResponse) -> str:
-    return blueprint_to_markdown(blueprint)
-
-
-@app.post("/api/v1/export/pptx", tags=["Export"])
-async def export_blueprint_pptx(blueprint: SolutionBlueprintResponse) -> Response:
-    data = blueprint_to_pptx_bytes(blueprint)
-    filename = f"{blueprint.blueprint_id.lower()}-executive-deck.pptx"
+# ==============================================================================
+# CONSULTING DELIVERABLE EXPORTERS (PPTX, PDF, EXCEL BOQ, MARKDOWN)
+# ==============================================================================
+@app.get("/api/v1/projects/{project_id}/export/pptx")
+async def export_project_pptx(
+    project_id: str,
+    user: AuthenticatedUser = Depends(resolve_user),
+    store: ProjectStore = Depends(get_project_store),
+) -> Response:
+    proj = store.get_project(user.user_id, project_id, access_token=user.access_token)
+    if not proj or not proj.analysis:
+        raise HTTPException(status_code=404, detail="Analyze project first before exporting PPTX.")
+    data = analysis_to_pptx_bytes(proj, proj.analysis)
     return Response(
         content=data,
         media_type="application/vnd.openxmlformats-officedocument.presentationml.presentation",
-        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        headers={"Content-Disposition": f'attachment; filename="RFP_Proposal_{project_id}.pptx"'},
     )
 
 
-@app.post("/api/v1/export/pdf", tags=["Export"])
-async def export_blueprint_pdf(blueprint: SolutionBlueprintResponse) -> Response:
-    data = blueprint_to_pdf_bytes(blueprint)
-    filename = f"{blueprint.blueprint_id.lower()}-proposal.pdf"
+@app.get("/api/v1/projects/{project_id}/export/pdf")
+async def export_project_pdf(
+    project_id: str,
+    user: AuthenticatedUser = Depends(resolve_user),
+    store: ProjectStore = Depends(get_project_store),
+) -> Response:
+    proj = store.get_project(user.user_id, project_id, access_token=user.access_token)
+    if not proj or not proj.analysis:
+        raise HTTPException(status_code=404, detail="Analyze project first before exporting PDF.")
+    data = analysis_to_pdf_bytes(proj, proj.analysis)
     return Response(
         content=data,
         media_type="application/pdf",
-        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        headers={"Content-Disposition": f'attachment; filename="RFP_Proposal_{project_id}.pdf"'},
     )
 
 
-@app.post("/api/v1/export/xlsx", tags=["Export"])
-async def export_blueprint_xlsx(blueprint: SolutionBlueprintResponse) -> Response:
-    data = blueprint_to_xlsx_bytes(blueprint)
-    filename = f"{blueprint.blueprint_id.lower()}-commercial-bom.xlsx"
+@app.get("/api/v1/projects/{project_id}/export/xlsx")
+async def export_project_xlsx(
+    project_id: str,
+    user: AuthenticatedUser = Depends(resolve_user),
+    store: ProjectStore = Depends(get_project_store),
+) -> Response:
+    proj = store.get_project(user.user_id, project_id, access_token=user.access_token)
+    if not proj or not proj.analysis:
+        raise HTTPException(status_code=404, detail="Analyze project first before exporting Excel BoQ.")
+    data = analysis_to_xlsx_bytes(proj, proj.analysis)
     return Response(
         content=data,
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        headers={"Content-Disposition": f'attachment; filename="RFP_BoQ_{project_id}.xlsx"'},
     )
+
+
+@app.get("/api/v1/projects/{project_id}/export/markdown")
+async def export_project_md(
+    project_id: str,
+    user: AuthenticatedUser = Depends(resolve_user),
+    store: ProjectStore = Depends(get_project_store),
+) -> PlainTextResponse:
+    proj = store.get_project(user.user_id, project_id, access_token=user.access_token)
+    if not proj or not proj.analysis:
+        raise HTTPException(status_code=404, detail="Analyze project first before exporting Markdown.")
+    return PlainTextResponse(analysis_to_markdown(proj, proj.analysis))

@@ -15,6 +15,7 @@ build/
 node_modules/
 frontend/.next/
 frontend/out/
+*.tsbuildinfo
 .vercel/
 .wrangler/
 

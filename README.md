@@ -1,138 +1,109 @@
-# Enterprise RFP & Solution Architect Copilot (`v4.0 — Functional MVP`)
+# RFP Architect — Enterprise RFP & Solution Architect Copilot (`v5.0`)
 
-> **Applied AI Workbench for Enterprise Solution Architects** — Transforming raw multi-format client inputs (PDF KAK/TOR/RFP, DOCX specs, email threads) into grounded solution blueprints, 5-treatment commercial P&L models, and executive deliverables (`.pptx`, `.pdf`, `.xlsx`, `.md`).
+> **Enterprise AI Solutions Portfolio Suite · App #1 (Applied AI, Multi-Agent RAG & Commercial Deal Desk)**
+> Transforms multi-format enterprise bid documents (**PDF KAK/TOR/RFP, DOCX specs, XLSX BoQs, PPTX briefs, and Email/WhatsApp threads**) into grounded solution architectures, **Mandatory Clause (`Gugur`) Compliance Matrices**, **Aanwijzing Pre-Bid Clarification Packs**, **Flexible Commercial BoQ & Margin Models**, and consulting deliverables (`.pptx`, `.pdf`, `.xlsx`, `.md`) — **synced 2-way with App #2 ([`autonomous-account-strategy-agent`](https://github.com/KillerGenX/autonomous-account-strategy-agent)) via a shared Supabase RLS suite.**
 
 [![CI](https://github.com/KillerGenX/enterprise-rfp-architect/actions/workflows/ci.yml/badge.svg)](https://github.com/KillerGenX/enterprise-rfp-architect/actions/workflows/ci.yml)
-[![Status](https://img.shields.io/badge/Maturity-~30%25%20MVP%20(Active%20Roadmap)-F59E0B)](#current-maturity--honest-assessment)
+[![Status](https://img.shields.io/badge/Maturity-~50%25%20Enterprise%20v5.0-10B981)](#honest-current-status-v50--50--roadmap-to-production)
 [![Backend](https://img.shields.io/badge/Backend-Python%203.12%20%7C%20FastAPI-10B981)](#tech-stack)
-[![Frontend](https://img.shields.io/badge/Frontend-Next.js%2015%20%7C%20Framer%20Motion-111827)](#tech-stack)
-[![Security](https://img.shields.io/badge/Security-Supabase%20RLS%20%2B%20AES--256%20BYOK-059669)](#what-is-built--verified-today-v40)
+[![Frontend](https://img.shields.io/badge/Frontend-Next.js%2015%20%7C%20Recharts%20%7C%20Mermaid-111827)](#tech-stack)
+[![Security](https://img.shields.io/badge/Security-Supabase%20RLS%20%2B%20AES--256%20Vertex%2FBYOK-059669)](#key-capabilities-implemented-v50)
 
 ---
 
-## Current Maturity & Honest Assessment
+## Portfolio Suite Continuity (Reactive RFP Execution + Proactive Account Hunting)
 
-This repository currently represents **~30% of the full target enterprise vision (Functional MVP v4.0)**. It establishes the core full-stack architecture, security model, multi-treatment commercial logic, and visual-first UI foundation—while intentionally documenting the remaining **~70% engineering roadmap** required to reach true production-grade Enterprise Solution Architect standards.
-
-> **Confidentiality Notice:** All pre-loaded demo KAK/TOR scenarios and rate cards in `data/` are **100% synthetic**. No proprietary company, client, or pricing data is included in this repository.
-
----
-
-## What Is Built & Verified Today (`v4.0`)
-
-### 1. Visual-First Enterprise App Shell (`Next.js 15` + `Framer Motion` + `Recharts`)
-- **Persistent Collapsible Sidebar** (`Expanded` / `Collapsed` / `Expand on hover`) with Supabase-inspired **Light & Dark Mode**.
-- **Projects Hub (`Deals & Workspaces`):** Live pipeline KPI cards (zero hardcoded placeholders), per-deal bar chart, Core vs Reseller margin mix, Stage & Input Channel Donut charts, Search/Filter, Grid/Table switcher, and persistent **Per-Project Thread History**.
-- **5-Step Project Studio:** `1. Sources` → `2. Overview & Slides` (**Live Interactive 7-Slide 16:9 Pitch Deck Preview**) → `3. Architecture & RAG` (Mermaid Topology + Progressive Disclosure Accordions) → `4. Financials (IDR/USD)` → `5. Export`.
-
-### 2. Multi-Treatment Product Catalog & Deal Desk P&L Engine (`Python`)
-- **5 Distinct Commercial Treatments:**
-  - `Connectivity` (`OTC + MRC`)
-  - `Cloud & DC` (`OTC + MRC`)
-  - `ICT Service` (`Man-Day` / `OTC + MRC`)
-  - `License Software` (`ARC` Annual Subscription — distinct reseller margin treatment)
-  - `Hardware / CPE` (`One-Time` / `OTC + MRC`)
-- **Multi-Source Pricing Input:** Manual SKU CRUD, Excel (`.xlsx`) / CSV Pricelist import, and PDF/DOCX/Text Vendor Quotation extraction with live preview & UoM/Qty/Margin controls.
-- **Bilingual & Multi-Currency:** Modern English UI with **Bahasa Indonesia Profesional + Rupiah (`IDR`)** default output (toggleable to `EN` / `USD`).
-
-### 3. Multi-Format Ingestion, Guardrails & Dynamic Multi-User RAG
-- **Document & Thread Ingestor:** Parses PDF (page-by-page `[Halaman X]`), DOCX, TXT/MD, and pasted Email Threads.
-- **Pre-LLM PII Redaction Guardrail:** Automatically masks emails, phone numbers, IPv4 addresses, and NPWP/National IDs prior to synthesis.
-- **Dynamic Per-User RAG Studio:** Upload custom PDF/DOCX/MD references with **Dual Embedding** (`Local Free 0-Cost` or `BYOK API Embedding`) + live **Hybrid BM25 + Vector RRF Hit Testing**.
-- **Multi-User Security:** Live **Supabase Auth** JWT verification, PostgreSQL **Row Level Security (`docs/supabase_schema.sql`)**, isolated clean private workspaces (`0` sample clutter on login), and **AES-256 Fernet Encrypted BYOK Credential Vault** (Gemini, OpenAI, or custom sovereign endpoints).
-
-### 4. Multi-Format Deliverables & Quality Engineering
-- **Exporters:** 7-slide editable PowerPoint (`.pptx` with native chart), Formal A4 PDF (`.pdf`), Commercial BOM Excel (`.xlsx` with live `=SUM()` formulas), and Markdown (`.md`).
-- **Automated Verification:** `16/16` backend `pytest` unit & integration tests passing + GitHub Actions CI + non-root Hugging Face Spaces `Dockerfile` & Cloudflare Pages static export.
+| Portfolio Pillar | Application | Enterprise Pre-Sales Stage | Shared Supabase Tables (`enterprise-ai-suite`) |
+|---|---|---|---|
+| **App #1 — Applied AI (This Repo)** | **`enterprise-rfp-architect`** | **Reactive / Inbound** (Client sends KAK / TOR / RFP / Email brief) | `rfp_projects`, `product_catalog`, `kb_documents`, `kb_chunks`, `seller_profiles`, `agent_memory`, `user_credentials` |
+| **App #2 — Autonomous AI** | [`autonomous-account-strategy-agent`](https://github.com/KillerGenX/autonomous-account-strategy-agent) | **Proactive / Outbound** (Account hunting, KYC & C-level pitching *before* RFP) | 1-click Handoff writes directly to `public.rfp_projects` → appears automatically in App #1 with **`From AccountPilot`** badge |
 
 ---
 
-## Known Limitations (Current MVP Gaps)
-To keep this portfolio transparent and engineering-honest, the current MVP has clear boundaries:
-1. **Deliverable Polish:** Current `.pptx` and `.pdf` outputs are functional structural drafts—not yet boardroom/agency-grade branded corporate decks with custom slide masters, high-res architecture diagrams, or rich visual charts.
-2. **Document Extraction Depth:** PDF/DOCX parsing handles standard digital text well, but does not yet perform OCR on scanned Indonesian government/BUMN tender PDFs or extract complex nested multi-page BoQ/KAK specification tables.
-3. **Stateless AI Reasoning:** While per-user RAG retrieval works, the system does not yet possess a true *long-term continuous learning loop* that automatically distills patterns from every newly added RFP/KAK/TOR, historical pricing, and won/lost proposal.
-4. **Hybrid Persistence:** Local development currently uses SQLite alongside Supabase Auth + RLS sync; full cloud production requires migrating all operational reads/writes directly to Supabase PostgreSQL + `pgvector`.
-
----
-
-## Product Vision & Future Roadmap (`v4.0 → Enterprise 1.0`)
-
-The long-term goal of **Enterprise RFP Architect** is to evolve into a **cross-industry Enterprise Solution Architect Copilot** that maximizes **Python's deterministic engineering power** alongside **adaptive, self-improving per-user AI**—delivering boardroom-ready proposals regardless of industry vertical (Banking/Fintech, Mining/Energy, Telco, Manufacturing, Retail, Healthcare, Public Sector).
-
-### Strategic Roadmap Pillars
-
-| Phase | Pillar | Target Capabilities |
-| :--- | :--- | :--- |
-| **Phase 1** | **Deep Document & Table Extraction (Python-First)** | Upgrade ingestion using layout-aware document parsers (`Docling` / `pdfplumber` / `Unstructured` + OCR) to accurately extract scanned PDFs, complex nested KAK/TOR specification tables, and multi-sheet Excel BoQs with exact clause & page traceability. |
-| **Phase 2** | **Boardroom-Grade Deliverable Engine** | Support uploading custom corporate `.pptx` Slide Masters & `.docx`/HTML-to-PDF (`WeasyPrint`) brand templates; render publication-grade Python architecture & financial visuals (`diagrams`, `matplotlib`/`plotly` high-DPI SVG/PNG) structured via consulting *Pyramid Principle (SCQA)*. |
-| **Phase 3** | **Dual Execution Engine (Zero-Cost Python + Frontier AI)** | Maximize native Python capabilities (deterministic rule engines, BoQ validation, sensitivity analysis, Monte Carlo margin/risk simulation, and graph topology verification) so **Free Python Mode** delivers high analytical precision while **Live AI Mode (BYOK)** elevates narrative synthesis and cross-industry reasoning. |
-| **Phase 4** | **Continuous Learning Per-User RAG & Price Intelligence** | Turn every uploaded RFP, KAK, TOR, quotation, and completed project into structured institutional memory inside each user's isolated `pgvector` Knowledge Graph—so the AI grows progressively smarter about the user's product catalog, pricing behavior, technical playbooks, and domain nuances across any industry. |
-| **Phase 5** | **Enterprise Governance, Eval & Deal Desk Workflow** | *(1)* **Mandatory Clause Compliance Cross-Check** (*gugur/mandatory* requirement verification so zero disqualifying tender clauses are missed); *(2)* **Win/Loss & Pricing Intelligence Loop** (learn winning discount & margin patterns by industry); *(3)* **Automated AI Evaluation Suite** (citation faithfulness score, Python-verified math checks, token FinOps per deal); *(4)* **Multi-Role Deal Desk Approval** (SA → Commercial → Finance P&L → Executive Sign-off) fully backed by Supabase PostgreSQL + `pgvector`. |
-
----
-
-## System Architecture
+## 4-Agent Real-Time SSE Architecture (`v5.0`)
 
 ```mermaid
 flowchart LR
-    UI["Solution Studio — Next.js 15\n(Supabase Light/Dark · Framer Motion)"] --> API["FastAPI Python Engine\n(HF Spaces Docker :7860)"]
-    UI <--> AUTH["Supabase Auth + PostgreSQL RLS"]
-    API --> ING["Multi-Format Ingestor\n(PDF · DOCX · Email Thread)"]
-    ING --> PII["PII Redaction Guardrail"]
-    PII --> RAG["Per-User Dynamic RAG\n(Local Free + BYOK Embeddings)"]
-    API --> CAT["5-Treatment Product Catalog\n(Manual · XLSX/CSV · Quotation)"]
-    API --> VAULT["AES-256 Encrypted BYOK Vault"]
-    RAG --> LLM["Dual Execution Engine\n(Deterministic Python | Live BYOK AI)"]
-    CAT --> TCO["Treatment-Aware Deal Desk P&L"]
-    LLM --> EXP["Deliverables\n(.pptx · .pdf · .xlsx · .md)"]
+    Intake["Multi-Format Intake<br/>PDF · DOCX · PPTX · XLSX<br/>Email / WhatsApp Thread<br/>AccountPilot Handoff"] --> PII["PII Redaction Guardrail<br/>Email · Phone · NPWP · IPv4"]
+    PII --> A1["Agent 1 · Extractor<br/>Scope · Tenor · Scale<br/>Mandatory (Gugur) Clauses"]
+    A1 --> A2["Agent 2 · Architect & BoQ<br/>My Company + Chunked RAG KB<br/>Product Catalog + Shared Memory<br/>Mermaid Topology · Compliance · BoQ"]
+    A2 --> A3["Agent 3 · Procurement Red-Team<br/>Bid Readiness Score (0–100)<br/>Aanwijzing Q&A Pack · Risks"]
+    A3 -->|"Readiness < 78<br/>(Surgical Fast Revision)"| A2
+    A3 -->|"Readiness >= 78"| A4["Agent 4 · Deliverables<br/>8-Slide Deck (.pptx) · Proposal (.pdf)<br/>Live-Formula Excel BoQ (.xlsx) · .md"]
 ```
 
-Reference Docs:
-- [Product Requirements Document (PRD)](docs/PRD.md)
-- [System Architecture & ADRs](docs/ARCHITECTURE.md)
-- [Zero-Cost Cloud Deployment Guide](docs/DEPLOYMENT.md)
-- [Supabase Shared Suite RLS + `pgvector` Schema](docs/supabase_schema.sql)
+---
+
+## Key Capabilities Implemented (`v5.0`)
+
+### 1. Anti-Slop Executive Studio UI (`Next.js 15` + `Tailwind v4` + `Recharts` + `Mermaid`)
+- Rebuilt from scratch to match App #2's design system ([DESIGN.md](DESIGN.md)): Light & Dark mode, collapsible 3-item sidebar (**`RFP Projects` · `My Company` · `API Keys`**), 1-Box Multi-Input RFP Command Bar, real-time SSE per-agent progress feed with live elapsed seconds, and zero placeholder analytics.
+
+### 2. 100% Pure Live AI + Shared Encrypted Vertex AI / BYOK Vault (`AES-256`)
+- **Public Demo Sandbox (`Rp 0`, No Login):** Isolated synthetic KAK/TOR projects for instant portfolio exploration.
+- **Authenticated Supabase RLS Workspace:** Starts cleanly at `0` deals, runs **100% Pure Live AI** (zero silent template fallback), and shares `public.user_credentials` with App #2 — supporting **Google Cloud Vertex AI (Service Account JSON with native RS256 OAuth2 JWT minting)**, **Gemini AI Studio**, and **OpenAI-Compatible** endpoints with live model scanning and thinking-model (`thought: true`) filtering.
+
+### 3. Unified `My Company` Hub (Synced 2-Way with App #2)
+- **Seller Company Profile + 1-Box AI Auto-Research** (`public.seller_profiles`).
+- **Chunked RAG Knowledge Base** (`public.kb_documents` + `public.kb_chunks`) with page/slide chunking for PDF, DOCX, PPTX, XLSX, CSV, TXT + BM25 Top-8 retrieval + interactive **`Test RAG search`**.
+- **Universal AI Product Catalog & Pricing Importer** (`public.product_catalog`): upload any PDF quotation, Word proposal, Excel BoQ, PPTX deck, CSV, or paste raw email/WhatsApp quotes → Live AI extracts structured SKUs into an editable review table → 1-click bulk save to Supabase.
+- **Cumulative Cross-App AI Memory** (`public.agent_memory`): BoQ adjustments, KAK/TOR uploads, and architect steering notes continuously improve both App #1 and App #2.
+
+### 4. Enterprise Bid & Tender Superpowers
+- **Mandatory Clause Compliance Matrix (`Gugur` vs `Optional`):** Tracks critical tender clauses (TKDN, UU PDP, POJK, SLA, Data Residency) with `Comply / Partial / Gap` filters, evidence citations, and mitigation actions.
+- **Aanwijzing (Pre-Bid Clarification) Q&A Pack:** Automatically produces 5–8 practical clarification questions for procurement committees — with commercial/technical risk rationale, protective default assumptions, and **1-Click Copy All Questions**.
+- **Flexible Commercial BoQ & Deal Desk Builder:** Editable contract duration (**`1–5 Yr` / `1–120 months`**), **Discount (%)**, **Gross Margin Guardrail** (`Healthy >= 30%`, `Tight 18–29%`, `Approval Needed < 18%`), `+ From Catalog`, `+ Custom Item`, row deletion, inline Qty/UoM/OTC/MRC/Margin%/Treatment/Billing editing, and **`Save BoQ & Teach AI`**.
+- **Consulting Exporters:** 8-Slide 16:9 Proposal Deck (`.pptx` with native chart + 1:1 live browser studio), Formal Multi-Page Proposal (`.pdf`), **3-Sheet Editable Excel BoQ (`.xlsx` with live `=SUM()` & discount formulas)**, and Markdown (`.md`).
 
 ---
 
 ## Tech Stack
-- **Backend & Python Engine:** Python 3.12, FastAPI, Pydantic v2, `pypdf`, `python-docx`, `python-pptx`, `reportlab`, `openpyxl`, `cryptography` (AES-256 Fernet), `PyJWT`, `pytest`
+- **Backend & Python Engine:** Python 3.12, FastAPI, Pydantic v2, `httpx`, `pypdf`, `python-docx`, `python-pptx`, `reportlab`, `openpyxl`, `cryptography` (AES-256 Fernet), `PyJWT`, `pytest`
 - **Frontend:** Next.js 15 (App Router, Static Export), TypeScript, Tailwind CSS v4, Framer Motion, Recharts, Mermaid, Lucide Icons
-- **Auth, Data & Deployment:** Supabase (Auth + PostgreSQL RLS + `pgvector`), Docker (Hugging Face Spaces `CPU Basic` 16GB Free), Cloudflare Pages, GitHub Actions CI
+- **Auth & Data:** Supabase Auth + PostgreSQL Row Level Security (`docs/supabase_schema.sql`), Local SQLite cache, GitHub Actions CI
 
 ---
 
-## Quickstart (Local Full Stack)
+## Quick Start (Local Development)
 
-### 1. Backend (`http://localhost:8000`)
+### 1. Backend (`http://127.0.0.1:8000`)
 ```bash
 cd backend
 python -m venv .venv
-.\.venv\Scripts\Activate.ps1
+# Windows PowerShell: .\.venv\Scripts\Activate.ps1
 pip install -r requirements.txt
 
-# Run all 16 automated tests
+# Run automated pytest suite
 $env:PYTHONPATH = "."
 pytest -v
 
-# Launch FastAPI
-uvicorn app.main:app --reload --port 8000
+# Start FastAPI
+uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
 ```
 
 ### 2. Frontend (`http://localhost:3000`)
 ```bash
 cd frontend
+cp .env.example .env.local
 npm install
 npm run dev
 ```
-
-For **$0/month cloud deployment** (Hugging Face Spaces + Cloudflare Pages + Supabase), see [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
+Open **`http://localhost:3000`** — test instantly in Demo Sandbox or click **Sign in** to connect your shared Supabase workspace (credentials, `My Company`, RAG KB, and Catalog from App #2 sync automatically).
 
 ---
 
-## Part of the Enterprise AI Solutions Portfolio Suite
-1. **`enterprise-rfp-architect`** *(v4.0 MVP — Active Roadmap)* — Applied AI: Multi-Input RFP/KAK/TOR to Architecture, 5-Treatment P&L & Executive Deliverables
-2. `autonomous-account-strategy-agent` *(Next)* — Autonomous AI: Multi-Agent B2B Account Strategy & Human-in-the-Loop Automation
-3. `enterprise-data-to-deck` *(Planned)* — AI Data Intelligence: Medallion Data Pipeline (DuckDB) to Executive `.pptx` Presentation Deck
-4. `enterprise-ai-gateway` *(Planned)* — System Architecture: Multi-Tenant AI Gateway, Guardrails & FinOps Control Plane
+## Honest Current Status (`v5.0` ≈ 50%) & Roadmap to Production
+
+**Verified Working Today (`v5.0`):**
+- Unified Anti-Slop UI, Real-Time SSE 4-Agent RFP pipeline, shared Vertex AI/BYOK Vault, 2-way Supabase sync (`rfp_projects`, `seller_profiles`, `kb_chunks`, `product_catalog`, `agent_memory`), Mandatory Compliance Matrix, Aanwijzing Q&A Pack, Flexible BoQ Deal Desk Builder with Margin Guardrail, and `.pptx` / `.pdf` / live-formula `.xlsx` exports (`6/6 pytest` + clean `next build`).
+
+**Remaining 50% — Planned Production Enterprise Roadmap (`v6.0+`):**
+1. **Layout-Aware OCR & Complex Table Extraction:** Integrate `Docling` / `pdfplumber` + OCR for scanned BUMN/government tender PDFs and nested multi-page BoQ tables.
+2. **Dense Vector + Hybrid Reranker (`pgvector`):** Upgrade BM25 chunk search on `public.kb_chunks` to true hybrid semantic + lexical retrieval with inline page citations.
+3. **Custom Corporate PPTX/DOCX Brand Templates:** Upload corporate `.pptx` Slide Masters and render high-DPI architecture diagrams directly into exported slides & proposals.
+4. **Multi-Role Deal Desk Approval Workflow:** Formal SA → Commercial Pricing → Finance P&L → Executive Sign-Off audit trail backed directly by Supabase PostgreSQL.
+
+---
+
+## Confidentiality & License
+All demo scenarios, pricing figures, and KAK/TOR samples in `data/` are **100% synthetic** and contain zero proprietary employer, client, or GCP credential data. Licensed under MIT.

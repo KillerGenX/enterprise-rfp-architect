@@ -1,131 +1,121 @@
-"""Commercial BOM & 3-Year TCO Excel (.xlsx) Workbook Exporter with Live Formulas."""
+"""3-Sheet Editable Commercial BoQ, Compliance Matrix & Aanwijzing Excel (.xlsx) Exporter with Live Formulas (v5.0)."""
 
 from __future__ import annotations
 
 import io
-
 from openpyxl import Workbook
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 
-from app.schemas.rfp import SolutionBlueprintResponse
+from app.schemas.rfp import ProjectRecord, RfpAnalysisResult
 
 
-def blueprint_to_xlsx_bytes(bp: SolutionBlueprintResponse) -> bytes:
-    """Export an editable Excel BOM & Financial Model containing live Excel formulas."""
+def analysis_to_xlsx_bytes(project: ProjectRecord, analysis: RfpAnalysisResult) -> bytes:
     wb = Workbook()
-    tco = bp.tco_financials
-    cur = tco.currency
-    is_id = bp.output_language == "id"
+    cur = analysis.currency
+    fx = 1.0 if cur == "IDR" else 16_000.0
     num_fmt = '#,##0' if cur == "IDR" else '"$"#,##0'
 
-    # Styles
-    fill_hdr = PatternFill(start_color="0B0F17", end_color="0B0F17", fill_type="solid")
-    fill_sub = PatternFill(start_color="F0FDFA", end_color="F0FDFA", fill_type="solid")
+    fill_hdr = PatternFill(start_color="0B1220", end_color="0B1220", fill_type="solid")
+    fill_sub = PatternFill(start_color="ECFDF5", end_color="ECFDF5", fill_type="solid")
     font_hdr = Font(name="Calibri", size=10, bold=True, color="FFFFFF")
-    font_bold = Font(name="Calibri", size=10, bold=True, color="0B0F17")
-    font_title = Font(name="Calibri", size=14, bold=True, color="0F766E")
+    font_bold = Font(name="Calibri", size=10, bold=True, color="0B1220")
+    font_title = Font(name="Calibri", size=14, bold=True, color="059669")
     thin = Side(border_style="thin", color="CBD5E1")
     border_all = Border(left=thin, right=thin, top=thin, bottom=thin)
 
-    # ------------------------------------------------------------------
-    # Sheet 1: Commercial BOM & TCO
-    # ------------------------------------------------------------------
+    # Sheet 1: Commercial BoQ & P&L (with Live Formulas!)
     ws = wb.active
-    ws.title = "Commercial BOM & TCO"
-
-    ws["A1"] = f"{'Simulasi Komersial TCO & BOM' if is_id else 'Commercial TCO & BOM Model'} — {bp.client_label}"
+    ws.title = "Commercial BoQ & P&L"
+    ws["A1"] = f"Commercial BoQ & TCO Model — {project.client_label or project.title}"
     ws["A1"].font = font_title
-    ws["A2"] = "Blueprint ID"
-    ws["B2"] = bp.blueprint_id
-    ws["A3"] = "Tenor Kontrak (Bulan)" if is_id else "Contract Term (Months)"
-    ws["B3"] = tco.contract_months
-    ws["D2"] = "Mata Uang" if is_id else "Currency"
+    ws["A2"] = "Project ID"
+    ws["B2"] = project.id
+    ws["A3"] = "Tenor Kontrak (Bulan)"
+    ws["B3"] = analysis.contract_months
+    ws["D2"] = "Mata Uang"
     ws["E2"] = cur
-    ws["D3"] = "Diskon (%)" if is_id else "Discount (%)"
-    ws["E3"] = tco.discount_pct / 100.0
+    ws["D3"] = "Diskon (%)"
+    ws["E3"] = analysis.discount_pct / 100.0
     ws["E3"].number_format = "0.0%"
 
     headers = [
-        "Service ID",
-        "Nama Layanan" if is_id else "Service Name",
-        "Satuan" if is_id else "Unit",
-        "Qty",
-        f"Unit CAPEX ({cur})",
-        f"Unit OPEX/Bln ({cur})",
-        f"Total CAPEX ({cur})",
-        f"Total OPEX/Bln ({cur})",
-        f"Gross Term TCO ({cur})",
-        "Margin SKU (%)",
+        "SKU", "Treatment", "Nama Solusi", "Sumber Harga", "Billing", "Qty", "Satuan",
+        f"Unit OTC ({cur})", f"Unit MRC/Bln ({cur})", f"Total OTC ({cur})", f"Total MRC/Bln ({cur})",
+        f"Gross Contract ({cur})", "Gross Margin (%)",
     ]
     start_row = 5
-    for col_idx, h in enumerate(headers, start=1):
-        cell = ws.cell(row=start_row, column=col_idx, value=h)
+    for c_idx, h in enumerate(headers, start=1):
+        cell = ws.cell(row=start_row, column=c_idx, value=h)
         cell.fill = fill_hdr
         cell.font = font_hdr
         cell.alignment = Alignment(horizontal="center", vertical="center")
         cell.border = border_all
 
-    curr_row = start_row + 1
-    for li in tco.line_items:
-        unit_capex = li.one_time_capex / li.quantity if li.quantity else 0
-        unit_opex = li.monthly_opex / li.quantity if li.quantity else 0
+    r = start_row + 1
+    for b in analysis.boq_items:
+        ws.cell(row=r, column=1, value=b.matched_sku)
+        ws.cell(row=r, column=2, value=b.treatment)
+        ws.cell(row=r, column=3, value=b.solution_name)
+        ws.cell(row=r, column=4, value=b.pricing_source)
+        ws.cell(row=r, column=5, value=b.billing_model)
+        ws.cell(row=r, column=6, value=b.unit_count)
+        ws.cell(row=r, column=7, value=b.unit_label)
+        ws.cell(row=r, column=8, value=round(b.unit_otc_idr / fx, 2)).number_format = num_fmt
+        ws.cell(row=r, column=9, value=round(b.unit_monthly_idr / fx, 2)).number_format = num_fmt
+        ws.cell(row=r, column=10, value=f"=F{r}*H{r}").number_format = num_fmt
+        ws.cell(row=r, column=11, value=f"=F{r}*I{r}").number_format = num_fmt
+        ws.cell(row=r, column=12, value=f"=J{r}+(K{r}*$B$3)").number_format = num_fmt
+        ws.cell(row=r, column=13, value=b.gross_margin_pct / 100.0).number_format = "0.0%"
+        for ci in range(1, 14):
+            ws.cell(row=r, column=ci).border = border_all
+        r += 1
 
-        ws.cell(row=curr_row, column=1, value=li.service_id)
-        ws.cell(row=curr_row, column=2, value=li.name)
-        ws.cell(row=curr_row, column=3, value=li.unit)
-        ws.cell(row=curr_row, column=4, value=li.quantity)
-        ws.cell(row=curr_row, column=5, value=round(unit_capex, 2)).number_format = num_fmt
-        ws.cell(row=curr_row, column=6, value=round(unit_opex, 2)).number_format = num_fmt
-        # Live Excel formulas!
-        ws.cell(row=curr_row, column=7, value=f"=D{curr_row}*E{curr_row}").number_format = num_fmt
-        ws.cell(row=curr_row, column=8, value=f"=D{curr_row}*F{curr_row}").number_format = num_fmt
-        ws.cell(row=curr_row, column=9, value=f"=G{curr_row}+(H{curr_row}*$B$3)").number_format = num_fmt
-        ws.cell(row=curr_row, column=10, value=li.gross_margin_pct / 100.0).number_format = "0.0%"
+    last_r = max(start_row + 1, r - 1)
+    gross_r = r + 1
+    ws.cell(row=gross_r, column=3, value="GROSS CONTRACT VALUE").font = font_bold
+    ws.cell(row=gross_r, column=10, value=f"=SUM(J6:J{last_r})").number_format = num_fmt
+    ws.cell(row=gross_r, column=11, value=f"=SUM(K6:K{last_r})").number_format = num_fmt
+    ws.cell(row=gross_r, column=12, value=f"=SUM(L6:L{last_r})").number_format = num_fmt
 
-        for c_i in range(1, 11):
-            ws.cell(row=curr_row, column=c_i).border = border_all
-        curr_row += 1
+    disc_r = gross_r + 1
+    ws.cell(row=disc_r, column=3, value="COMMERCIAL DISCOUNT").font = font_bold
+    ws.cell(row=disc_r, column=12, value=f"=-L{gross_r}*$E$3").number_format = num_fmt
 
-    last_item_row = curr_row - 1
-    # Totals with live Excel formulas
-    gross_row = curr_row + 1
-    ws.cell(row=gross_row, column=2, value="GROSS TOTAL TCO").font = font_bold
-    ws.cell(row=gross_row, column=7, value=f"=SUM(G6:G{last_item_row})").number_format = num_fmt
-    ws.cell(row=gross_row, column=8, value=f"=SUM(H6:H{last_item_row})").number_format = num_fmt
-    ws.cell(row=gross_row, column=9, value=f"=SUM(I6:I{last_item_row})").number_format = num_fmt
+    net_r = disc_r + 1
+    ws.cell(row=net_r, column=3, value="NET CONTRACT VALUE").font = font_bold
+    ws.cell(row=net_r, column=12, value=f"=L{gross_r}+L{disc_r}").number_format = num_fmt
+    ws.cell(row=net_r, column=13, value=analysis.blended_margin_pct / 100.0).number_format = "0.0%"
+    for ci in range(1, 14):
+        ws.cell(row=net_r, column=ci).fill = fill_sub
+        ws.cell(row=net_r, column=ci).font = font_bold
+        ws.cell(row=net_r, column=ci).border = border_all
 
-    disc_row = gross_row + 1
-    ws.cell(row=disc_row, column=2, value="DISKON KOMERSIAL" if is_id else "COMMERCIAL DISCOUNT").font = font_bold
-    ws.cell(row=disc_row, column=9, value=f"=-I{gross_row}*$E$3").number_format = num_fmt
-
-    net_row = disc_row + 1
-    ws.cell(row=net_row, column=2, value="NET CONTRACT TCO").font = font_bold
-    ws.cell(row=net_row, column=9, value=f"=I{gross_row}+I{disc_row}").number_format = num_fmt
-    for c_i in range(1, 11):
-        ws.cell(row=net_row, column=c_i).fill = fill_sub
-        ws.cell(row=net_row, column=c_i).font = font_bold
-        ws.cell(row=net_row, column=c_i).border = border_all
-
-    widths = [16, 40, 24, 8, 18, 18, 18, 18, 22, 15]
-    for idx, w in enumerate(widths, start=1):
+    for idx, w in enumerate([16, 18, 38, 14, 14, 8, 14, 18, 18, 18, 18, 22, 14], start=1):
         ws.column_dimensions[ws.cell(row=1, column=idx).column_letter].width = w
 
-    # ------------------------------------------------------------------
-    # Sheet 2: Requirements & Risks
-    # ------------------------------------------------------------------
-    ws2 = wb.create_sheet(title="Requirements & Risks")
-    ws2.append(["ID", "Domain / Category", "Priority / Severity", "Description", "Mitigation / Tags"])
-    for c_i in range(1, 6):
-        c = ws2.cell(row=1, column=c_i)
-        c.fill = fill_hdr
-        c.font = font_hdr
-    for req in bp.requirements:
-        ws2.append([req.req_id, req.domain, req.priority, req.summary, ", ".join(req.compliance_tags)])
-    for risk in bp.risk_register:
-        ws2.append([risk.risk_id, risk.category, risk.severity, risk.description, risk.mitigation])
-
-    for idx, w in enumerate([12, 26, 18, 52, 48], start=1):
+    # Sheet 2: Compliance Matrix
+    ws2 = wb.create_sheet(title="Compliance Matrix")
+    ws2.append(["Clause ID", "Category", "Mandatory Level", "Status", "Requirement", "Evidence / Mitigation"])
+    for ci in range(1, 7):
+        ws2.cell(row=1, column=ci).fill = fill_hdr
+        ws2.cell(row=1, column=ci).font = font_hdr
+    for c in analysis.compliance_matrix:
+        ws2.append([c.clause_id, c.category, c.mandatory_level, c.status, c.requirement, f"{c.evidence_source} | {c.mitigation_note}".strip(" |")])
+    for idx, w in enumerate([14, 24, 20, 12, 52, 48], start=1):
         ws2.column_dimensions[ws2.cell(row=1, column=idx).column_letter].width = w
+
+    # Sheet 3: Aanwijzing & Risks
+    ws3 = wb.create_sheet(title="Aanwijzing & Risks")
+    ws3.append(["ID", "Type", "Severity", "Topic / Category", "Question / Risk", "Default Assumption / Mitigation"])
+    for ci in range(1, 7):
+        ws3.cell(row=1, column=ci).fill = fill_hdr
+        ws3.cell(row=1, column=ci).font = font_hdr
+    for q in analysis.aanwijzing_questions:
+        ws3.append([q.q_id, "Aanwijzing Q&A", q.severity, q.topic, q.question_text, q.default_assumption])
+    for rk in analysis.risk_register:
+        ws3.append([rk.risk_id, "Risk Register", rk.severity, rk.category, rk.description, rk.mitigation])
+    for idx, w in enumerate([14, 18, 12, 26, 52, 48], start=1):
+        ws3.column_dimensions[ws3.cell(row=1, column=idx).column_letter].width = w
 
     buf = io.BytesIO()
     wb.save(buf)

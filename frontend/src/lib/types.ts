@@ -1,131 +1,44 @@
-export type CurrencyCode = "IDR" | "USD";
 export type OutputLanguage = "id" | "en";
-export type ProductTreatment =
-  | "Connectivity"
-  | "Cloud & DC"
-  | "ICT Service"
-  | "License Software"
-  | "Hardware / CPE";
-export type BillingModel = "OTC+MRC" | "ARC" | "One-Time" | "Man-Day";
+export type CurrencyCode = "IDR" | "USD";
+export type ExecutionMode = "free_python" | "live_byok";
+export type InputType = "kak" | "tor" | "rfp" | "email_thread" | "handoff";
 
-export interface ServiceCatalogItem {
-  service_id: string;
-  name: string;
-  name_id: string;
-  category: string;
-  category_id: string;
-  treatment: ProductTreatment;
-  billing_model: BillingModel;
-  description: string;
-  description_id: string;
-  compliance: string[];
-  sla_uptime_pct: number;
-  unit: string;
-  unit_id: string;
-  default_qty: number;
-  monthly_opex_usd: number;
-  one_time_capex_usd: number;
-  annual_price_usd: number;
-  monthly_opex_idr: number;
-  one_time_capex_idr: number;
-  annual_price_idr: number;
-  delivery_cost_ratio: number;
-  keywords: string[];
-}
-
-export interface SampleRFPSummary {
-  sample_id: string;
-  title: string;
-  filename: string;
-  input_type: "kak" | "tor" | "email_thread" | "rfp";
-  language: OutputLanguage;
-  content: string;
-}
-
-export interface PIIRedactionReport {
-  pii_detected: boolean;
-  total_redactions: number;
-  redactions_by_type: Record<string, number>;
-  sanitized_preview: string;
-}
-
-export interface IngestedSourceSummary {
-  filename: string;
-  source_type: string;
-  page_count: intOrNum;
-  char_count: number;
-  email_metadata?: Record<string, string | string[]> | null;
-}
-
-type intOrNum = number;
-
-export interface IngestResponse {
-  detected_input_mode: string;
-  sources: IngestedSourceSummary[];
-  pii_report: PIIRedactionReport;
-  sanitized_text: string;
-}
-
-export interface CatalogCitation {
-  service_id: string;
-  name: string;
-  category: string;
-  unit: string;
-  sla_uptime_pct: number;
-  compliance: string[];
-  bm25_score: number;
-  semantic_score: number;
-  hybrid_rrf_score: number;
-  matched_terms: string[];
-  recommended_quantity: number;
-  rationale: string;
-  source_doc: string;
-}
-
-export interface KBDocumentSummary {
-  doc_id: string;
-  user_id: string;
-  filename: string;
-  source_type: string;
-  page_count: number;
-  chunk_count: number;
-  embedding_mode: "local_free" | "byok_api";
-  embedding_dim: number;
-  created_at: string;
-}
-
-export interface KBCitationHit {
-  chunk_id: string;
-  doc_id: string;
-  filename: string;
-  page_number: number;
-  snippet: string;
-  bm25_score: number;
-  vector_score: number;
-  hybrid_rrf_score: number;
-  embedding_mode: string;
-}
-
-export interface MaskedCredentialsResponse {
-  user_id: string;
-  is_authenticated: boolean;
-  default_provider: "gemini" | "openai";
-  embedding_mode: "local_free" | "byok_api";
-  has_gemini_key: boolean;
-  gemini_key_masked: string;
-  gemini_model: string;
-  has_openai_key: boolean;
-  openai_key_masked: string;
-  openai_base_url: string;
-  openai_model: string;
+export interface SellerCompanyProfile {
+  company_name: string;
+  business_unit: string;
+  tagline: string;
+  core_offerings: string[];
+  key_differentiators: string[];
+  certifications_sla: string;
+  presenter_team: string;
+  updated_at?: string;
 }
 
 export interface ExtractedRequirement {
   req_id: string;
   domain: string;
-  priority: "Must-Have" | "Should-Have" | "Nice-to-Have";
+  priority: "Mandatory (Gugur)" | "Must-Have" | "Should-Have" | "Nice-to-Have";
   summary: string;
   compliance_tags: string[];
+}
+
+export interface ComplianceItem {
+  clause_id: string;
+  category: string;
+  requirement: string;
+  mandatory_level: "Mandatory (Gugur)" | "Preferred" | "Optional";
+  status: "Comply" | "Partial" | "Gap";
+  evidence_source: string;
+  mitigation_note: string;
+}
+
+export interface AanwijzingQuestion {
+  q_id: string;
+  topic: string;
+  severity: "High" | "Medium" | "Low";
+  risk_reason: string;
+  question_text: string;
+  default_assumption: string;
 }
 
 export interface ArchitectureDecision {
@@ -144,115 +57,104 @@ export interface RiskItem {
   mitigation: string;
 }
 
-export interface LineItemFinancials {
-  service_id: string;
-  name: string;
-  category: string;
-  treatment: ProductTreatment;
-  billing_model: BillingModel;
-  unit: string;
-  quantity: number;
-  one_time_capex: number;
-  monthly_opex: number;
-  annual_opex: number;
-  contract_tco: number;
-  contract_delivery_cost: number;
-  gross_margin: number;
-  gross_margin_pct: number;
+export interface ImplementationPhase {
+  phase: string;
+  milestone: string;
+  owner: string;
+  deliverable: string;
+  success_kpi: string;
 }
 
-export interface TreatmentSummary {
-  treatment: ProductTreatment;
-  item_count: number;
-  gross_tco: number;
-  delivery_cost: number;
-  gross_margin: number;
-  gross_margin_pct: number;
-  share_pct: number;
-}
-
-export interface TCOBreakdown {
-  currency: CurrencyCode;
-  usd_to_idr_rate: number;
+export interface BoqLineItem {
+  treatment: string;
+  solution_name: string;
+  matched_sku: string;
+  pricing_source: "catalog" | "ai_estimate";
+  billing_model: string;
+  unit_count: number;
+  unit_label: string;
+  unit_otc_idr: number;
+  unit_monthly_idr: number;
+  delivery_cost_ratio: number;
   contract_months: number;
-  discount_pct: number;
-  line_items: LineItemFinancials[];
-  treatment_breakdown: TreatmentSummary[];
-  total_capex: number;
-  total_monthly_opex: number;
-  year_1_cost: number;
-  year_2_cost: number;
-  year_3_cost: number;
-  gross_contract_tco: number;
-  discount_amount: number;
-  net_contract_tco: number;
-  provider_contract_cost: number;
-  provider_gross_margin: number;
-  provider_gross_margin_pct: number;
-  estimated_annual_client_savings: number;
-  contract_client_net_benefit: number;
-  client_roi_pct: number;
-  payback_months: number | null;
-  budget_ceiling: number | null;
-  within_budget: boolean | null;
-  budget_variance: number | null;
+  line_total_idr: number;
+  line_total_usd: number;
+  gross_margin_pct: number;
+  sizing_assumption: string;
+  rationale: string;
 }
 
-export interface SolutionBlueprintResponse {
-  blueprint_id: string;
-  mode_used: "demo" | "live";
-  provider_used: string;
+export interface RfpNodeTrace {
+  node_id: string;
+  node_name: string;
+  status: "completed" | "looped" | "skipped" | "failed";
+  duration_ms: number;
+  summary: string;
+}
+
+export interface RfpSlide {
+  slide_number: number;
+  layout:
+    | "cover"
+    | "scope_summary"
+    | "compliance_matrix"
+    | "architecture"
+    | "commercial_boq"
+    | "aanwijzing_risks"
+    | "timeline"
+    | "next_steps";
+  title: string;
+  subtitle: string;
+  key_metric_label: string;
+  key_metric_value: string;
+  bullets: string[];
+  speaker_notes: string;
+  visual_data: Record<string, unknown>;
+}
+
+export interface RfpAnalysisResult {
+  run_id: string;
+  project_id: string;
+  version: number;
+  execution_mode: ExecutionMode;
+  llm_provider_used: string;
+  llm_warning: string;
+  seller_company_name: string;
   output_language: OutputLanguage;
   currency: CurrencyCode;
-  detected_input_mode: string;
-  input_sources: IngestedSourceSummary[];
-  client_label: string;
+  bid_readiness_score: number;
+  bid_recommendation: "Strong Bid" | "Conditional Bid" | "Clarify First";
+  revision_count: number;
+  pii_redacted_count: number;
   executive_summary: string;
-  pii_report: PIIRedactionReport;
-  requirements: ExtractedRequirement[];
-  compliance_frameworks: string[];
-  matched_services: CatalogCitation[];
-  kb_citations: KBCitationHit[];
-  mermaid_architecture: string;
-  architecture_decisions: ArchitectureDecision[];
-  risk_register: RiskItem[];
-  tco_financials: TCOBreakdown;
-  discovery_questions: string[];
-  llm_notes: string | null;
-}
-
-export interface AnalyzeRFPRequest {
-  rfp_text: string;
-  client_name?: string;
-  input_sources?: IngestedSourceSummary[];
-  output_language: OutputLanguage;
-  currency: CurrencyCode;
-  usd_to_idr_rate?: number;
-  mode: "demo" | "live";
-  llm_provider?: "gemini" | "openai";
-  api_key_override?: string;
-  top_k?: number;
-  discount_pct?: number;
-  budget_ceiling?: number | null;
-  estimated_annual_client_savings?: number | null;
-}
-
-export interface TCOSimulateRequest {
-  items: { service_id: string; quantity: number }[];
-  currency: CurrencyCode;
-  output_language: OutputLanguage;
-  usd_to_idr_rate?: number;
+  client_profile_summary: string;
+  detected_industry: string;
+  detected_contract_months: number;
   contract_months: number;
   discount_pct: number;
-  estimated_annual_client_savings: number;
-  budget_ceiling: number | null;
-}
-
-export interface AuthSession {
-  userId: string;
-  email: string;
-  accessToken?: string;
-  authType: "supabase" | "local_workspace";
+  total_otc_idr: number;
+  total_mrc_idr: number;
+  gross_tco_idr: number;
+  discount_idr: number;
+  net_tco_idr: number;
+  net_tco_usd: number;
+  blended_margin_pct: number;
+  margin_guardrail_status: "Healthy" | "Tight" | "Approval Needed";
+  requirements: ExtractedRequirement[];
+  compliance_matrix: ComplianceItem[];
+  architecture_overview: string;
+  mermaid_diagram: string;
+  architecture_decisions: ArchitectureDecision[];
+  boq_items: BoqLineItem[];
+  aanwijzing_questions: AanwijzingQuestion[];
+  risk_register: RiskItem[];
+  implementation_plan: ImplementationPhase[];
+  slides: RfpSlide[];
+  memory_sources_used: string[];
+  node_traces: RfpNodeTrace[];
+  architect_notes: string[];
+  created_at: string;
+  updated_at: string;
 }
 
 export interface ProjectRecord {
@@ -260,13 +162,99 @@ export interface ProjectRecord {
   user_id: string;
   title: string;
   client_label: string;
-  input_type: "kak" | "tor" | "email_thread" | "rfp" | string;
+  input_type: string;
   output_language: OutputLanguage;
   currency: CurrencyCode;
   brief_text: string;
-  sources: IngestedSourceSummary[];
-  blueprint: SolutionBlueprintResponse | null;
+  sources: Array<{
+    filename?: string;
+    title?: string;
+    source_type?: string;
+    page_count?: number;
+    char_count?: number;
+    excerpt?: string;
+  }>;
+  analysis: RfpAnalysisResult | null;
   net_tco: number | null;
+  source_origin: "rfp_architect" | "accountpilot_handoff";
   created_at: string;
   updated_at: string;
+}
+
+export interface PortfolioMetrics {
+  total_projects: number;
+  total_net_tco_idr: number;
+  avg_bid_readiness: number | null;
+  avg_margin_pct: number | null;
+  strong_bid_count: number;
+  conditional_count: number;
+  draft_count: number;
+  handoff_count: number;
+}
+
+export interface VaultSummary {
+  user_id: string;
+  default_provider: "gemini" | "vertex" | "openai";
+  embedding_mode: "local_free" | "byok_api";
+  has_gemini_key: boolean;
+  gemini_key_masked: string;
+  gemini_model: string;
+  has_openai_key: boolean;
+  openai_key_masked: string;
+  openai_base_url: string;
+  openai_model: string;
+  has_vertex_key?: boolean;
+  vertex_service_account_email?: string;
+  vertex_project_id?: string;
+  vertex_location?: string;
+  vertex_model?: string;
+  shared_suite_vault?: boolean;
+}
+
+export interface LearnedMemoryItem {
+  memory_id: string;
+  account_id: string;
+  company_name: string;
+  industry: string;
+  memory_type: string;
+  summary: string;
+  created_at: string;
+}
+
+export interface SuiteSyncData {
+  seller_profile?: SellerCompanyProfile;
+  profile_sync_status?: string;
+  rate_card_source: string;
+  rate_card_count: number;
+  rate_card: Array<{
+    service_id: string;
+    name: string;
+    treatment: string;
+    billing_model: string;
+    uom: string;
+    otc_idr: number;
+    mrc_idr: number;
+    margin_pct: number;
+    notes?: string;
+  }>;
+  kb_source: string;
+  kb_count: number;
+  kb_documents: Array<{
+    doc_id: string;
+    filename: string;
+    source_type: string;
+    page_count: number;
+    chunk_count: number;
+    embedding_mode: string;
+    preview?: string;
+  }>;
+  memory_sync_status?: string;
+  memories_count?: number;
+  memories?: LearnedMemoryItem[];
+}
+
+export interface ToastItem {
+  id: string;
+  type: "success" | "error" | "info";
+  message: string;
 }

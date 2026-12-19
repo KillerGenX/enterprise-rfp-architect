@@ -1,4 +1,4 @@
-"""Multi-User Supabase Auth Verification & AES-256 (Fernet) Encrypted BYOK Credential Vault."""
+"""Multi-User Supabase Auth Verification & Shared AES-256 BYOK Credential Vault (Vertex AI + Gemini + OpenAI)."""
 
 from __future__ import annotations
 
@@ -25,9 +25,9 @@ class AuthenticatedUser:
     user_id: str
     email: str
     is_authenticated: bool
+    access_token: str = ""
 
 
-# Short-lived in-memory cache for validated Supabase access tokens (60s TTL)
 _TOKEN_CACHE: dict[str, tuple[float, AuthenticatedUser]] = {}
 
 
@@ -50,7 +50,7 @@ async def resolve_user(
     authorization: str | None = Header(default=None),
     x_workspace_user: str | None = Header(default=None),
 ) -> AuthenticatedUser:
-    """Verify Supabase Bearer JWT via Supabase Auth /auth/v1/user (supports ES256 & HS256)."""
+    """Verify Supabase Bearer JWT via /auth/v1/user (supports ES256 & HS256)."""
     settings = get_settings()
 
     if authorization and authorization.lower().startswith("bearer "):
@@ -60,8 +60,7 @@ async def resolve_user(
         if cached and cached[0] > now:
             return cached[1]
 
-        # 1. Preferred: Live cryptographic verification against Supabase Auth API
-        if settings.supabase_url and settings.supabase_publishable_key:
+        if settings.supabase_configured:
             auth_url = f"{settings.supabase_url.rstrip('/')}/auth/v1/user"
             try:
                 async with httpx.AsyncClient(timeout=10.0) as client:
@@ -77,16 +76,20 @@ async def resolve_user(
                     uid = str(data.get("id") or "")
                     email = str(data.get("email") or "supabase-user")
                     if uid:
-                        user = AuthenticatedUser(user_id=uid, email=email, is_authenticated=True)
+                        user = AuthenticatedUser(
+                            user_id=uid,
+                            email=email,
+                            is_authenticated=True,
+                            access_token=token,
+                        )
                         _TOKEN_CACHE[token] = (now + 60.0, user)
                         return user
                 raise HTTPException(status_code=401, detail="Invalid or expired Supabase session token.")
             except HTTPException:
                 raise
             except Exception as exc:
-                raise HTTPException(status_code=502, detail=f"Supabase Auth verification unreachable: {exc}") from exc
+                raise HTTPException(status_code=502, detail=f"Supabase Auth unreachable: {exc}") from exc
 
-        # 2. Fallback: Local HS256 JWT Secret verification
         if settings.supabase_jwt_secret:
             try:
                 claims = jwt.decode(
@@ -98,13 +101,17 @@ async def resolve_user(
                 sub = str(claims.get("sub") or "")
                 if not sub:
                     raise HTTPException(status_code=401, detail="JWT missing subject.")
-                return AuthenticatedUser(user_id=sub, email=str(claims.get("email") or "user"), is_authenticated=True)
+                return AuthenticatedUser(
+                    user_id=sub,
+                    email=str(claims.get("email") or "user"),
+                    is_authenticated=True,
+                    access_token=token,
+                )
             except jwt.PyJWTError as exc:
                 raise HTTPException(status_code=401, detail=f"Invalid JWT: {exc}") from exc
 
-        raise HTTPException(status_code=401, detail="Server Supabase Auth verification not configured.")
+        raise HTTPException(status_code=401, detail="Supabase Auth verification not configured on server.")
 
-    # Local dev/CI multi-user testing header (used in pytest or local dev when not logged in via Supabase)
     if x_workspace_user and not settings.supabase_jwt_secret:
         clean_uid = "".join(ch for ch in x_workspace_user.strip() if ch.isalnum() or ch in "-_@.")[:64]
         if clean_uid:
@@ -114,7 +121,7 @@ async def resolve_user(
 
 
 class CredentialVault:
-    """Per-user AES-256 Fernet encrypted storage for BYOK LLM & Embedding keys."""
+    """Per-user AES-256 Fernet encrypted BYOK Vault synced 2-way with shared Supabase `user_credentials`."""
 
     def __init__(self, db_path: Path | None = None, settings: Settings | None = None) -> None:
         self.settings = settings or get_settings()
@@ -142,18 +149,102 @@ class CredentialVault:
                 """
             )
 
+    def _supabase_headers(self, access_token: str) -> dict[str, str]:
+        return {
+            "apikey": self.settings.supabase_publishable_key,
+            "Authorization": f"Bearer {access_token}",
+            "Content-Type": "application/json",
+            "Prefer": "resolution=merge-duplicates,return=minimal",
+        }
+
+    def _pull_from_supabase(self, user_id: str, access_token: str) -> dict[str, str] | None:
+        if not (self.settings.supabase_configured and access_token):
+            return None
+        url = f"{self.settings.supabase_url.rstrip('/')}/rest/v1/user_credentials?user_id=eq.{user_id}&select=*"
+        try:
+            with httpx.Client(timeout=6.0) as client:
+                resp = client.get(url, headers=self._supabase_headers(access_token))
+            if resp.status_code == 200:
+                rows = resp.json()
+                if rows:
+                    row = rows[0]
+                    decrypted = json.loads(
+                        self.fernet.decrypt(row["encrypted_blob"].encode("utf-8")).decode("utf-8")
+                    )
+                    decrypted["default_provider"] = row.get("default_provider", "gemini")
+                    decrypted["embedding_mode"] = row.get("embedding_mode", "local_free")
+                    return decrypted
+        except Exception:
+            return None
+        return None
+
+    def _push_to_supabase(
+        self,
+        user_id: str,
+        access_token: str,
+        encrypted_blob: str,
+        default_provider: str,
+        embedding_mode: str,
+        now: str,
+    ) -> bool:
+        if not (self.settings.supabase_configured and access_token):
+            return False
+        url = f"{self.settings.supabase_url.rstrip('/')}/rest/v1/user_credentials"
+        try:
+            with httpx.Client(timeout=6.0) as client:
+                resp = client.post(
+                    url,
+                    headers=self._supabase_headers(access_token),
+                    json={
+                        "user_id": user_id,
+                        "encrypted_blob": encrypted_blob,
+                        "default_provider": default_provider,
+                        "embedding_mode": embedding_mode,
+                        "updated_at": now,
+                    },
+                )
+            return resp.status_code in (200, 201, 204)
+        except Exception:
+            return False
+
     def save_credentials(
         self,
         user_id: str,
-        default_provider: Literal["gemini", "openai"] = "gemini",
+        access_token: str = "",
+        default_provider: Literal["gemini", "vertex", "openai"] = "gemini",
         embedding_mode: Literal["local_free", "byok_api"] = "local_free",
         gemini_api_key: str | None = None,
         openai_api_key: str | None = None,
         openai_base_url: str | None = None,
         gemini_model: str | None = None,
         openai_model: str | None = None,
+        vertex_service_account_json: str | None = None,
+        vertex_project_id: str | None = None,
+        vertex_location: str | None = None,
+        vertex_model: str | None = None,
     ) -> dict[str, str | bool]:
-        existing = self.get_decrypted_credentials(user_id)
+        existing = self.get_decrypted_credentials(user_id, access_token=access_token)
+
+        sa_json_clean = existing.get("vertex_service_account_json", "")
+        inferred_project = existing.get("vertex_project_id", "")
+        if vertex_service_account_json is not None and vertex_service_account_json.strip():
+            raw_sa = vertex_service_account_json.strip()
+            try:
+                sa_obj = json.loads(raw_sa)
+            except json.JSONDecodeError as exc:
+                raise ValueError("Invalid Google Cloud Service Account JSON format.") from exc
+            if not isinstance(sa_obj, dict) or not sa_obj.get("client_email") or "PRIVATE KEY" not in str(sa_obj.get("private_key", "")):
+                raise ValueError("Service Account JSON must contain valid `client_email` and `private_key` fields.")
+            sa_json_clean = raw_sa
+            if sa_obj.get("project_id"):
+                inferred_project = str(sa_obj["project_id"]).strip()
+
+        eff_project = (
+            vertex_project_id.strip()
+            if vertex_project_id is not None and vertex_project_id.strip()
+            else inferred_project
+        )
+
         payload = {
             "gemini_api_key": gemini_api_key.strip() if gemini_api_key is not None else existing.get("gemini_api_key", ""),
             "openai_api_key": openai_api_key.strip() if openai_api_key is not None else existing.get("openai_api_key", ""),
@@ -164,6 +255,18 @@ class CredentialVault:
             ),
             "gemini_model": gemini_model.strip() if gemini_model is not None else existing.get("gemini_model", "gemini-2.5-flash"),
             "openai_model": openai_model.strip() if openai_model is not None else existing.get("openai_model", "gpt-4o-mini"),
+            "vertex_service_account_json": sa_json_clean,
+            "vertex_project_id": eff_project,
+            "vertex_location": (
+                vertex_location.strip()
+                if vertex_location is not None and vertex_location.strip()
+                else existing.get("vertex_location", "global")
+            ),
+            "vertex_model": (
+                vertex_model.strip()
+                if vertex_model is not None and vertex_model.strip()
+                else existing.get("vertex_model", "gemini-2.5-flash")
+            ),
         }
         token = self.fernet.encrypt(json.dumps(payload).encode("utf-8")).decode("utf-8")
         now = datetime.now(timezone.utc).isoformat()
@@ -180,9 +283,20 @@ class CredentialVault:
                 """,
                 (user_id, token, default_provider, embedding_mode, now),
             )
-        return self.get_masked_summary(user_id)
+        synced = self._push_to_supabase(user_id, access_token, token, default_provider, embedding_mode, now)
+        summary = self.get_masked_summary(user_id, access_token=access_token)
+        summary["supabase_synced"] = synced
+        return summary
 
-    def get_decrypted_credentials(self, user_id: str) -> dict[str, str]:
+    def get_decrypted_credentials(self, user_id: str, access_token: str = "") -> dict[str, str]:
+        if access_token:
+            cloud = self._pull_from_supabase(user_id, access_token)
+            if cloud:
+                cloud.setdefault("vertex_service_account_json", "")
+                cloud.setdefault("vertex_project_id", "")
+                cloud.setdefault("vertex_location", "global")
+                cloud.setdefault("vertex_model", "gemini-2.5-flash")
+                return cloud
         with self._connect() as conn:
             row = conn.execute(
                 "SELECT encrypted_blob, default_provider, embedding_mode FROM user_credentials WHERE user_id = ?",
@@ -197,14 +311,29 @@ class CredentialVault:
                 "openai_base_url": "https://api.openai.com/v1",
                 "gemini_model": "gemini-2.5-flash",
                 "openai_model": "gpt-4o-mini",
+                "vertex_service_account_json": "",
+                "vertex_project_id": "",
+                "vertex_location": "global",
+                "vertex_model": "gemini-2.5-flash",
             }
         decrypted = json.loads(self.fernet.decrypt(row["encrypted_blob"].encode("utf-8")).decode("utf-8"))
         decrypted["default_provider"] = row["default_provider"]
         decrypted["embedding_mode"] = row["embedding_mode"]
+        decrypted.setdefault("vertex_service_account_json", "")
+        decrypted.setdefault("vertex_project_id", "")
+        decrypted.setdefault("vertex_location", "global")
+        decrypted.setdefault("vertex_model", "gemini-2.5-flash")
         return decrypted
 
-    def get_masked_summary(self, user_id: str) -> dict[str, str | bool]:
-        creds = self.get_decrypted_credentials(user_id)
+    def get_masked_summary(self, user_id: str, access_token: str = "") -> dict[str, str | bool]:
+        creds = self.get_decrypted_credentials(user_id, access_token=access_token)
+        sa_email = ""
+        raw_sa = creds.get("vertex_service_account_json", "")
+        if raw_sa:
+            try:
+                sa_email = str(json.loads(raw_sa).get("client_email") or "")
+            except Exception:
+                sa_email = "service-account-configured"
         return {
             "user_id": user_id,
             "default_provider": creds["default_provider"],
@@ -216,8 +345,21 @@ class CredentialVault:
             "openai_key_masked": mask_secret(creds["openai_api_key"]),
             "openai_base_url": creds["openai_base_url"],
             "openai_model": creds["openai_model"],
+            "has_vertex_key": bool(raw_sa),
+            "vertex_service_account_email": sa_email,
+            "vertex_project_id": creds.get("vertex_project_id", ""),
+            "vertex_location": creds.get("vertex_location", "global"),
+            "vertex_model": creds.get("vertex_model", "gemini-2.5-flash"),
+            "shared_suite_vault": bool(access_token and self.settings.supabase_configured),
         }
 
-    def delete_credentials(self, user_id: str) -> None:
+    def delete_credentials(self, user_id: str, access_token: str = "") -> None:
         with self._connect() as conn:
             conn.execute("DELETE FROM user_credentials WHERE user_id = ?", (user_id,))
+        if access_token and self.settings.supabase_configured:
+            url = f"{self.settings.supabase_url.rstrip('/')}/rest/v1/user_credentials?user_id=eq.{user_id}"
+            try:
+                with httpx.Client(timeout=6.0) as client:
+                    client.delete(url, headers=self._supabase_headers(access_token))
+            except Exception:
+                pass

@@ -1,11 +1,14 @@
-"""Domain schemas for V2.1 Enterprise RFP Architect (Multi-Input, IDR/USD, ID/EN, Multi-Export)."""
+"""Domain schemas for RFP Architect v5.0 (Unified with AccountPilot Shared Supabase Suite)."""
 
-from typing import Literal
+from __future__ import annotations
+
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
 CurrencyCode = Literal["IDR", "USD"]
 OutputLanguage = Literal["id", "en"]
+ExecutionMode = Literal["free_python", "live_byok"]
 ProductTreatment = Literal[
     "Connectivity",
     "Cloud & DC",
@@ -13,82 +16,13 @@ ProductTreatment = Literal[
     "License Software",
     "Hardware / CPE",
 ]
-BillingModel = Literal["OTC+MRC", "ARC", "One-Time", "Man-Day"]
+BillingModel = Literal["OTC+MRC", "MRC (OpEx)", "ARC", "One-Time", "Man-Day"]
+InputType = Literal["kak", "tor", "rfp", "email_thread", "handoff"]
 
 
-class ServiceCatalogItem(BaseModel):
-    service_id: str
-    name: str
-    name_id: str = ""
-    category: str = "ICT Service"
-    category_id: str = ""
-    treatment: ProductTreatment = "ICT Service"
-    billing_model: BillingModel = "OTC+MRC"
-    description: str = ""
-    description_id: str = ""
-    compliance: list[str] = Field(default_factory=lambda: ["ISO 27001"])
-    sla_uptime_pct: float = 99.9
-    unit: str = "Unit"
-    unit_id: str = ""
-    default_qty: int = Field(default=1, ge=1)
-    monthly_opex_usd: float = 0.0
-    one_time_capex_usd: float = 0.0
-    annual_price_usd: float = 0.0
-    monthly_opex_idr: float = 0.0
-    one_time_capex_idr: float = 0.0
-    annual_price_idr: float = 0.0
-    delivery_cost_ratio: float = Field(default=0.55, ge=0.0, le=0.98)
-    keywords: list[str] = Field(default_factory=list)
-
-    def localized_name(self, lang: OutputLanguage) -> str:
-        return self.name_id if (lang == "id" and self.name_id) else self.name
-
-    def localized_category(self, lang: OutputLanguage) -> str:
-        return self.treatment or (self.category_id if (lang == "id" and self.category_id) else self.category)
-
-    def localized_unit(self, lang: OutputLanguage) -> str:
-        return self.unit_id if (lang == "id" and self.unit_id) else self.unit
-
-    def capex_for(self, currency: CurrencyCode, usd_to_idr: float = 16000.0) -> float:
-        if currency == "IDR":
-            return self.one_time_capex_idr or (self.one_time_capex_usd * usd_to_idr)
-        return self.one_time_capex_usd
-
-    def monthly_opex_for(self, currency: CurrencyCode, usd_to_idr: float = 16000.0) -> float:
-        if currency == "IDR":
-            return self.monthly_opex_idr or (self.monthly_opex_usd * usd_to_idr)
-        return self.monthly_opex_usd
-
-    def annual_price_for(self, currency: CurrencyCode, usd_to_idr: float = 16000.0) -> float:
-        if currency == "IDR":
-            return self.annual_price_idr or (self.annual_price_usd * usd_to_idr)
-        return self.annual_price_usd
-
-
-class SampleRFPSummary(BaseModel):
-    sample_id: str
-    title: str
-    filename: str
-    input_type: Literal["kak", "tor", "email_thread", "rfp"] = "rfp"
-    language: OutputLanguage = "id"
-    content: str
-
-
-class SystemStatusResponse(BaseModel):
-    app_name: str
-    version: str
-    default_mode: Literal["demo", "live"]
-    default_language: OutputLanguage = "id"
-    default_currency: CurrencyCode = "IDR"
-    live_llm_configured: bool
-    configured_provider: str
-    catalog_services_count: int
-    sample_rfps_count: int
-
-
-# --- PII Guardrail & Multi-Source Ingestion Schemas ---
-
-
+# ==============================================================================
+# PII GUARDRAIL & MULTI-FORMAT DOCUMENT INGESTION
+# ==============================================================================
 class PIIRedactionReport(BaseModel):
     pii_detected: bool
     total_redactions: int
@@ -97,7 +31,7 @@ class PIIRedactionReport(BaseModel):
 
 
 class PIIRedactRequest(BaseModel):
-    text: str = Field(min_length=1, description="Raw text to scan and redact for PII.")
+    text: str = Field(min_length=1)
 
 
 class PIIRedactResponse(BaseModel):
@@ -108,105 +42,111 @@ class PIIRedactResponse(BaseModel):
 class IngestedSourceSummary(BaseModel):
     filename: str
     source_type: str
-    page_count: int
-    char_count: int
-    email_metadata: dict[str, list[str] | str] | None = None
+    page_count: int = 1
+    char_count: int = 0
+    excerpt: str = ""
+    email_metadata: dict[str, Any] | None = None
 
 
-class IngestResponse(BaseModel):
-    detected_input_mode: str
-    sources: list[IngestedSourceSummary]
-    pii_report: PIIRedactionReport
-    sanitized_text: str
+# ==============================================================================
+# SHARED MY COMPANY (SELLER PROFILE + CHUNKED RAG KB + UNIVERSAL AI CATALOG)
+# ==============================================================================
+class SellerCompanyProfile(BaseModel):
+    company_name: str = Field(default="", max_length=160)
+    business_unit: str = Field(default="", max_length=160)
+    tagline: str = Field(default="", max_length=240)
+    core_offerings: list[str] = Field(default_factory=list)
+    key_differentiators: list[str] = Field(default_factory=list)
+    certifications_sla: str = Field(default="", max_length=300)
+    presenter_team: str = Field(default="Tim Enterprise Solution", max_length=120)
+    updated_at: str = ""
 
 
-# --- Hybrid RAG Citation Schemas ---
+class CompanyAutoResearchRequest(BaseModel):
+    company_name: str = Field(..., min_length=2, max_length=160)
+    website_url: str = Field(default="", max_length=300)
 
 
-class CatalogCitation(BaseModel):
-    service_id: str
-    name: str
-    category: str
-    unit: str
-    sla_uptime_pct: float
-    compliance: list[str]
-    bm25_score: float
-    semantic_score: float
-    hybrid_rrf_score: float
-    matched_terms: list[str] = Field(default_factory=list)
-    recommended_quantity: int = Field(default=1, ge=1)
-    rationale: str
-    source_doc: str = "service_catalog.json"
+class SellerCatalogItemCreate(BaseModel):
+    service_id: str = Field(..., min_length=2, max_length=40)
+    name: str = Field(..., min_length=2, max_length=150)
+    treatment: ProductTreatment = "ICT Service"
+    billing_model: str = "OTC+MRC"
+    uom: str = "Unit / Bulan"
+    otc_idr: float = Field(default=0.0, ge=0)
+    mrc_idr: float = Field(default=0.0, ge=0)
+    margin_pct: float = Field(default=35.0, ge=0, le=95)
+    notes: str = ""
 
 
-# --- Dynamic Multi-User Knowledge Base (RAG Studio) Schemas ---
+class CatalogBulkSaveRequest(BaseModel):
+    items: list[SellerCatalogItemCreate] = Field(..., min_length=1, max_length=100)
 
 
-class KBDocumentSummary(BaseModel):
-    doc_id: str
-    user_id: str
-    filename: str
-    source_type: str
-    page_count: int
-    chunk_count: int
-    embedding_mode: Literal["local_free", "byok_api"]
-    embedding_dim: int
-    created_at: str
+class CatalogExtractTextRequest(BaseModel):
+    text: str = Field(..., min_length=10, max_length=40000)
+    source_name: str = Field(default="Pasted Quotation", max_length=120)
 
 
-class KBCitationHit(BaseModel):
-    chunk_id: str
-    doc_id: str
-    filename: str
-    page_number: int
-    snippet: str
-    bm25_score: float
-    vector_score: float
-    hybrid_rrf_score: float
-    embedding_mode: str
+class KbSearchRequest(BaseModel):
+    query: str = Field(..., min_length=1, max_length=300)
+    top_k: int = Field(default=6, ge=1, le=20)
 
 
-class KBSearchRequest(BaseModel):
-    query: str = Field(min_length=2)
-    top_k: int = Field(default=5, ge=1, le=12)
-
-
-# --- Multi-User Encrypted BYOK Credential Vault Schemas ---
-
-
-class SaveCredentialsRequest(BaseModel):
-    default_provider: Literal["gemini", "openai"] = "gemini"
+# ==============================================================================
+# SHARED BYOK VAULT (VERTEX AI + GEMINI + OPENAI + LIVE MODEL SCANNER)
+# ==============================================================================
+class ByokVaultSaveRequest(BaseModel):
+    default_provider: Literal["gemini", "vertex", "openai"] = "gemini"
     embedding_mode: Literal["local_free", "byok_api"] = "local_free"
     gemini_api_key: str | None = None
     openai_api_key: str | None = None
     openai_base_url: str | None = None
     gemini_model: str | None = None
     openai_model: str | None = None
+    vertex_service_account_json: str | None = None
+    vertex_project_id: str | None = None
+    vertex_location: str | None = None
+    vertex_model: str | None = None
 
 
-class MaskedCredentialsResponse(BaseModel):
-    user_id: str
-    is_authenticated: bool = False
-    default_provider: str
-    embedding_mode: str
-    has_gemini_key: bool
-    gemini_key_masked: str
-    gemini_model: str
-    has_openai_key: bool
-    openai_key_masked: str
-    openai_base_url: str
-    openai_model: str
+class VaultModelScanRequest(BaseModel):
+    provider: Literal["gemini", "vertex", "openai"]
+    api_key: str | None = None
+    openai_base_url: str | None = None
+    vertex_service_account_json: str | None = None
+    vertex_project_id: str | None = None
+    vertex_location: str | None = None
 
 
-# --- Architecture & Risk Schemas ---
-
-
+# ==============================================================================
+# RFP / KAK / TOR v5.0 ANALYSIS DOMAIN MODELS
+# ==============================================================================
 class ExtractedRequirement(BaseModel):
     req_id: str
     domain: str
-    priority: Literal["Must-Have", "Should-Have", "Nice-to-Have"]
+    priority: Literal["Mandatory (Gugur)", "Must-Have", "Should-Have", "Nice-to-Have"] = "Must-Have"
     summary: str
     compliance_tags: list[str] = Field(default_factory=list)
+
+
+class ComplianceItem(BaseModel):
+    clause_id: str
+    category: str
+    requirement: str
+    mandatory_level: Literal["Mandatory (Gugur)", "Preferred", "Optional"] = "Mandatory (Gugur)"
+    status: Literal["Comply", "Partial", "Gap"] = "Comply"
+    evidence_source: str = ""
+    mitigation_note: str = ""
+
+
+class AanwijzingQuestion(BaseModel):
+    q_id: str
+    topic: str
+    severity: Literal["High", "Medium", "Low"] = "High"
+    risk_reason: str
+    question_text: str
+    default_assumption: str
 
 
 class ArchitectureDecision(BaseModel):
@@ -225,154 +165,189 @@ class RiskItem(BaseModel):
     mitigation: str
 
 
-# --- Multi-Currency TCO / ROI / Margin Financial Schemas ---
+class ImplementationPhase(BaseModel):
+    phase: str
+    milestone: str
+    owner: str
+    deliverable: str
+    success_kpi: str
 
 
-class ServiceSizingInput(BaseModel):
-    service_id: str
-    quantity: int = Field(default=1, ge=1, le=500)
-
-
-class LineItemFinancials(BaseModel):
-    service_id: str
-    name: str
-    category: str
+class BoqLineItem(BaseModel):
     treatment: ProductTreatment = "ICT Service"
-    billing_model: BillingModel = "OTC+MRC"
-    unit: str
-    quantity: int
-    one_time_capex: float
-    monthly_opex: float
-    annual_opex: float
-    contract_tco: float
-    contract_delivery_cost: float
-    gross_margin: float
-    gross_margin_pct: float
+    solution_name: str
+    matched_sku: str = ""
+    pricing_source: Literal["catalog", "ai_estimate"] = "ai_estimate"
+    billing_model: str = "OTC+MRC"
+    unit_count: float = Field(default=1.0, gt=0, le=5000)
+    unit_label: str = "Unit"
+    unit_otc_idr: float = Field(default=0.0, ge=0)
+    unit_monthly_idr: float = Field(default=0.0, ge=0)
+    delivery_cost_ratio: float = Field(default=0.58, ge=0.05, le=0.95)
+    contract_months: int = Field(default=36, ge=1, le=120)
+    line_total_idr: float = 0.0
+    line_total_usd: float = 0.0
+    gross_margin_pct: float = 42.0
+    sizing_assumption: str = ""
+    rationale: str = ""
 
 
-class TreatmentSummary(BaseModel):
-    treatment: ProductTreatment
-    item_count: int
-    gross_tco: float
-    delivery_cost: float
-    gross_margin: float
-    gross_margin_pct: float
-    share_pct: float
+class BoqBuilderItemInput(BaseModel):
+    treatment: ProductTreatment = "ICT Service"
+    solution_name: str = Field(..., min_length=2, max_length=160)
+    matched_sku: str = ""
+    pricing_source: Literal["catalog", "ai_estimate"] = "catalog"
+    billing_model: str = "OTC+MRC"
+    unit_count: float = Field(default=1.0, gt=0, le=5000)
+    unit_label: str = "Unit"
+    unit_otc_idr: float = Field(default=0.0, ge=0)
+    unit_monthly_idr: float = Field(default=0.0, ge=0)
+    delivery_cost_ratio: float = Field(default=0.58, ge=0.05, le=0.95)
+    sizing_assumption: str = ""
+    rationale: str = ""
 
 
-class TCOBreakdown(BaseModel):
+class BoqBuilderSaveRequest(BaseModel):
+    contract_months: int = Field(default=36, ge=1, le=120)
+    discount_pct: float = Field(default=0.0, ge=0.0, le=45.0)
+    items: list[BoqBuilderItemInput] = Field(..., min_length=1, max_length=30)
+
+
+class RfpNodeTrace(BaseModel):
+    node_id: str
+    node_name: str
+    status: Literal["completed", "looped", "skipped", "failed"] = "completed"
+    duration_ms: int = 0
+    summary: str = ""
+
+
+class RfpSlide(BaseModel):
+    slide_number: int
+    layout: Literal[
+        "cover",
+        "scope_summary",
+        "compliance_matrix",
+        "architecture",
+        "commercial_boq",
+        "aanwijzing_risks",
+        "timeline",
+        "next_steps",
+    ]
+    title: str
+    subtitle: str = ""
+    key_metric_label: str = ""
+    key_metric_value: str = ""
+    bullets: list[str] = Field(default_factory=list)
+    speaker_notes: str = ""
+    visual_data: dict[str, Any] = Field(default_factory=dict)
+
+
+class RfpAnalysisResult(BaseModel):
+    run_id: str
+    project_id: str
+    version: int = 1
+    execution_mode: ExecutionMode = "free_python"
+    llm_provider_used: str = "deterministic-python"
+    llm_warning: str = ""
+    seller_company_name: str = ""
+    output_language: OutputLanguage = "id"
     currency: CurrencyCode = "IDR"
-    usd_to_idr_rate: float = 16000.0
+    bid_readiness_score: int = 75
+    bid_recommendation: Literal["Strong Bid", "Conditional Bid", "Clarify First"] = "Conditional Bid"
+    revision_count: int = 0
+    pii_redacted_count: int = 0
+    executive_summary: str = ""
+    client_profile_summary: str = ""
+    detected_industry: str = "Enterprise"
+    detected_contract_months: int = 36
     contract_months: int = 36
-    discount_pct: float = Field(default=0.0, ge=0.0, le=40.0)
-    line_items: list[LineItemFinancials]
-    treatment_breakdown: list[TreatmentSummary] = Field(default_factory=list)
-    total_capex: float
-    total_monthly_opex: float
-    year_1_cost: float
-    year_2_cost: float
-    year_3_cost: float
-    gross_contract_tco: float
-    discount_amount: float
-    net_contract_tco: float
-    provider_contract_cost: float
-    provider_gross_margin: float
-    provider_gross_margin_pct: float
-    estimated_annual_client_savings: float
-    contract_client_net_benefit: float
-    client_roi_pct: float
-    payback_months: float | None = None
-    budget_ceiling: float | None = None
-    within_budget: bool | None = None
-    budget_variance: float | None = None
+    discount_pct: float = 0.0
+    total_otc_idr: float = 0.0
+    total_mrc_idr: float = 0.0
+    gross_tco_idr: float = 0.0
+    discount_idr: float = 0.0
+    net_tco_idr: float = 0.0
+    net_tco_usd: float = 0.0
+    blended_margin_pct: float = 40.0
+    margin_guardrail_status: Literal["Healthy", "Tight", "Approval Needed"] = "Healthy"
+    requirements: list[ExtractedRequirement] = Field(default_factory=list)
+    compliance_matrix: list[ComplianceItem] = Field(default_factory=list)
+    architecture_overview: str = ""
+    mermaid_diagram: str = ""
+    architecture_decisions: list[ArchitectureDecision] = Field(default_factory=list)
+    boq_items: list[BoqLineItem] = Field(default_factory=list)
+    aanwijzing_questions: list[AanwijzingQuestion] = Field(default_factory=list)
+    risk_register: list[RiskItem] = Field(default_factory=list)
+    implementation_plan: list[ImplementationPhase] = Field(default_factory=list)
+    slides: list[RfpSlide] = Field(default_factory=list)
+    memory_sources_used: list[str] = Field(default_factory=list)
+    node_traces: list[RfpNodeTrace] = Field(default_factory=list)
+    architect_notes: list[str] = Field(default_factory=list)
+    created_at: str = ""
+    updated_at: str = ""
 
 
-class TCOSimulateRequest(BaseModel):
-    items: list[ServiceSizingInput] = Field(min_length=1)
-    currency: CurrencyCode = "IDR"
-    output_language: OutputLanguage = "id"
-    usd_to_idr_rate: float = Field(default=16000.0, gt=0.0)
-    contract_months: int = Field(default=36, ge=12, le=60)
-    discount_pct: float = Field(default=5.0, ge=0.0, le=40.0)
-    estimated_annual_client_savings: float = Field(default=4500000000.0, ge=0.0)
-    budget_ceiling: float | None = Field(default=None, ge=0.0)
-
-
-# --- End-to-End Analyze Request / Response ---
-
-
-class AnalyzeRFPRequest(BaseModel):
-    rfp_text: str = Field(min_length=20, description="Raw RFP/KAK/TOR or email thread text.")
-    client_name: str | None = Field(default=None)
-    input_sources: list[IngestedSourceSummary] = Field(default_factory=list)
-    output_language: OutputLanguage = Field(default="id")
-    currency: CurrencyCode = Field(default="IDR")
-    usd_to_idr_rate: float = Field(default=16000.0, gt=0.0)
-    mode: Literal["demo", "live"] = Field(default="demo")
-    llm_provider: Literal["gemini", "openai"] | None = Field(default=None)
-    api_key_override: str | None = Field(default=None)
-    top_k: int = Field(default=4, ge=1, le=6)
-    discount_pct: float = Field(default=5.0, ge=0.0, le=40.0)
-    budget_ceiling: float | None = Field(default=None, ge=0.0)
-    estimated_annual_client_savings: float | None = Field(default=None, ge=0.0)
-
-
-class SolutionBlueprintResponse(BaseModel):
-    blueprint_id: str
-    mode_used: Literal["demo", "live"]
-    provider_used: str
-    output_language: OutputLanguage
-    currency: CurrencyCode
-    detected_input_mode: str = "text"
-    input_sources: list[IngestedSourceSummary] = Field(default_factory=list)
-    client_label: str
-    executive_summary: str
-    pii_report: PIIRedactionReport
-    requirements: list[ExtractedRequirement]
-    compliance_frameworks: list[str]
-    matched_services: list[CatalogCitation]
-    kb_citations: list[KBCitationHit] = Field(default_factory=list)
-    mermaid_architecture: str
-    architecture_decisions: list[ArchitectureDecision]
-    risk_register: list[RiskItem]
-    tco_financials: TCOBreakdown
-    discovery_questions: list[str]
-    llm_notes: str | None = None
-
-
-# --- Per-Project Thread History Schemas (v3.0) ---
-
-
+# ==============================================================================
+# PROJECT RECORDS & LAUNCH / ANALYZE REQUESTS
+# ==============================================================================
 class ProjectCreateRequest(BaseModel):
-    title: str = Field(min_length=1, max_length=120)
-    client_label: str = ""
-    input_type: Literal["kak", "tor", "email_thread", "rfp"] = "kak"
+    title: str = Field(..., min_length=2, max_length=180)
+    client_label: str = Field(default="", max_length=140)
+    input_type: InputType = "kak"
     output_language: OutputLanguage = "id"
     currency: CurrencyCode = "IDR"
-    brief_text: str = ""
+    brief_text: str = Field(default="", max_length=120000)
 
 
-class ProjectUpdateRequest(BaseModel):
-    title: str | None = None
-    client_label: str | None = None
-    output_language: OutputLanguage | None = None
-    currency: CurrencyCode | None = None
-    brief_text: str | None = None
-    sources: list[IngestedSourceSummary] | None = None
-    blueprint: SolutionBlueprintResponse | None = None
+class ProjectQuickLaunchRequest(BaseModel):
+    title: str = Field(..., min_length=2, max_length=180)
+    client_label: str = Field(default="", max_length=140)
+    brief_text: str = Field(default="", max_length=120000)
+    input_type: InputType = "kak"
+    execution_mode: ExecutionMode = "free_python"
+    output_language: OutputLanguage = "id"
+    currency: CurrencyCode = "IDR"
+    contract_months: int = Field(default=36, ge=1, le=120)
+    discount_pct: float = Field(default=0.0, ge=0.0, le=45.0)
+
+
+class ProjectAnalyzeRequest(BaseModel):
+    execution_mode: ExecutionMode = "free_python"
+    output_language: OutputLanguage = "id"
+    currency: CurrencyCode = "IDR"
+    contract_months: int | None = Field(default=None, ge=1, le=120)
+    discount_pct: float | None = Field(default=None, ge=0.0, le=45.0)
+    architect_note: str = Field(default="", max_length=2000)
+
+
+class ProjectNoteRequest(BaseModel):
+    title: str = Field(default="Additional Scope / Email Note", max_length=140)
+    content: str = Field(..., min_length=10, max_length=60000)
 
 
 class ProjectRecord(BaseModel):
     id: str
     user_id: str
     title: str
-    client_label: str
-    input_type: str
-    output_language: OutputLanguage
-    currency: CurrencyCode
-    brief_text: str
-    sources: list[IngestedSourceSummary] = Field(default_factory=list)
-    blueprint: SolutionBlueprintResponse | None = None
+    client_label: str = ""
+    input_type: str = "kak"
+    output_language: OutputLanguage = "id"
+    currency: CurrencyCode = "IDR"
+    brief_text: str = ""
+    sources: list[dict[str, Any]] = Field(default_factory=list)
+    analysis: RfpAnalysisResult | None = None
     net_tco: float | None = None
-    created_at: str
-    updated_at: str
+    source_origin: Literal["rfp_architect", "accountpilot_handoff"] = "rfp_architect"
+    created_at: str = ""
+    updated_at: str = ""
+
+
+class PortfolioMetrics(BaseModel):
+    total_projects: int = 0
+    total_net_tco_idr: float = 0.0
+    avg_bid_readiness: int | None = None
+    avg_margin_pct: float | None = None
+    strong_bid_count: int = 0
+    conditional_count: int = 0
+    draft_count: int = 0
+    handoff_count: int = 0

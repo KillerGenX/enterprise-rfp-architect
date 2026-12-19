@@ -1,365 +1,433 @@
 import type {
-  AnalyzeRFPRequest,
-  AuthSession,
   CurrencyCode,
-  IngestResponse,
-  KBCitationHit,
-  KBDocumentSummary,
-  MaskedCredentialsResponse,
+  ExecutionMode,
+  InputType,
   OutputLanguage,
+  PortfolioMetrics,
   ProjectRecord,
-  SampleRFPSummary,
-  ServiceCatalogItem,
-  SolutionBlueprintResponse,
-  TCOBreakdown,
-  TCOSimulateRequest,
+  RfpAnalysisResult,
+  SellerCompanyProfile,
+  SuiteSyncData,
+  VaultSummary,
 } from "./types";
 
-const API_BASE =
-  process.env.NEXT_PUBLIC_API_URL?.replace(/\/$/, "") || "http://localhost:8000";
+const API_BASE = (process.env.NEXT_PUBLIC_API_BASE_URL || "http://127.0.0.1:8000").replace(/\/$/, "");
 
-function authHeaders(session: AuthSession | null): Record<string, string> {
-  if (!session) return {};
-  if (session.authType === "supabase" && session.accessToken) {
-    return { Authorization: `Bearer ${session.accessToken}` };
-  }
-  return { "X-Workspace-User": session.userId };
+function buildHeaders(token?: string | null, isJson = true): HeadersInit {
+  const h: Record<string, string> = {};
+  if (isJson) h["Content-Type"] = "application/json";
+  if (token) h["Authorization"] = `Bearer ${token}`;
+  return h;
 }
 
-async function handleJson<T>(res: Response): Promise<T> {
-  if (!res.ok) {
-    let detail = `HTTP ${res.status}`;
-    try {
-      const err = await res.json();
-      detail = err.detail || detail;
-    } catch {
-      // ignore non-json
-    }
-    throw new Error(detail);
-  }
-  return res.json() as Promise<T>;
-}
-
-export function formatMoney(
-  amount: number,
-  currency: CurrencyCode = "IDR",
-  compact = false
-): string {
-  const sign = amount < 0 ? "-" : "";
-  const abs = Math.abs(amount);
-  if (currency === "IDR") {
-    if (compact) {
-      if (abs >= 1_000_000_000) {
-        return `${sign}Rp ${(abs / 1_000_000_000).toLocaleString("id-ID", {
-          maximumFractionDigits: 2,
-        })} M`;
-      }
-      if (abs >= 1_000_000) {
-        return `${sign}Rp ${(abs / 1_000_000).toLocaleString("id-ID", {
-          maximumFractionDigits: 1,
-        })} Jt`;
-      }
-    }
-    return `${sign}Rp ${Math.round(abs).toLocaleString("id-ID")}`;
-  }
-  if (compact && abs >= 1_000_000) {
-    return `${sign}$${(abs / 1_000_000).toFixed(2)}M`;
-  }
-  return `${sign}$${Math.round(abs).toLocaleString("en-US")}`;
-}
-
-export async function fetchSampleRFPs(): Promise<SampleRFPSummary[]> {
-  const res = await fetch(`${API_BASE}/api/v1/samples`, { cache: "no-store" });
-  return handleJson<SampleRFPSummary[]>(res);
-}
-
-export async function ingestDocuments(
-  pastedText: string,
-  files: File[]
-): Promise<IngestResponse> {
-  const fd = new FormData();
-  fd.append("pasted_text", pastedText);
-  for (const f of files) {
-    fd.append("files", f);
-  }
-  const res = await fetch(`${API_BASE}/api/v1/ingest`, {
-    method: "POST",
-    body: fd,
-  });
-  return handleJson<IngestResponse>(res);
-}
-
-export async function analyzeRFP(
-  payload: AnalyzeRFPRequest,
-  session: AuthSession | null
-): Promise<SolutionBlueprintResponse> {
-  const res = await fetch(`${API_BASE}/api/v1/analyze`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", ...authHeaders(session) },
-    body: JSON.stringify(payload),
-  });
-  return handleJson<SolutionBlueprintResponse>(res);
-}
-
-export async function simulateTCO(
-  payload: TCOSimulateRequest
-): Promise<TCOBreakdown> {
-  const res = await fetch(`${API_BASE}/api/v1/tco/simulate`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(payload),
-  });
-  return handleJson<TCOBreakdown>(res);
-}
-
-export async function exportDeliverable(
-  blueprint: SolutionBlueprintResponse,
-  format: "pptx" | "pdf" | "xlsx" | "markdown"
-): Promise<{ blob: Blob; filename: string }> {
-  const res = await fetch(`${API_BASE}/api/v1/export/${format}`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(blueprint),
+async function req<T>(path: string, init: RequestInit = {}, token?: string | null): Promise<T> {
+  const isForm = init.body instanceof FormData;
+  const res = await fetch(`${API_BASE}${path}`, {
+    ...init,
+    headers: {
+      ...buildHeaders(token, !isForm),
+      ...(init.headers || {}),
+    },
   });
   if (!res.ok) {
-    throw new Error(`Export ${format.toUpperCase()} failed (HTTP ${res.status})`);
+    const err = await res.json().catch(() => ({ detail: `HTTP ${res.status}` }));
+    throw new Error(err.detail || `Request failed (${res.status})`);
+  }
+  return res.json();
+}
+
+export interface StreamProgressEvent {
+  type: "progress" | "heartbeat" | "complete" | "error";
+  step?: string;
+  status?: "running" | "done" | "error";
+  message?: string;
+  detail?: string;
+  elapsed_s?: number;
+  payload?: unknown;
+}
+
+async function consumeSsePost<T>(
+  path: string,
+  body: Record<string, unknown>,
+  token: string | null | undefined,
+  onEvent: (evt: StreamProgressEvent) => void,
+): Promise<T> {
+  const res = await fetch(`${API_BASE}${path}`, {
+    method: "POST",
+    headers: buildHeaders(token, true),
+    body: JSON.stringify(body),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ detail: `HTTP ${res.status}` }));
+    throw new Error(err.detail || `Request failed (${res.status})`);
+  }
+  const reader = res.body?.getReader();
+  if (!reader) throw new Error("Streaming response unavailable.");
+
+  const decoder = new TextDecoder();
+  let buffer = "";
+  let finalPayload: T | null = null;
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    const parts = buffer.split("\n\n");
+    buffer = parts.pop() || "";
+    for (const part of parts) {
+      const line = part.split("\n").find((l) => l.startsWith("data: "));
+      if (!line) continue;
+      const evt = JSON.parse(line.slice(6)) as StreamProgressEvent;
+      onEvent(evt);
+      if (evt.type === "error") {
+        throw new Error(evt.message || "Live AI stream error");
+      }
+      if (evt.type === "complete") {
+        finalPayload = evt.payload as T;
+      }
+    }
+  }
+  if (!finalPayload) throw new Error("Stream ended before analysis completed.");
+  return finalPayload;
+}
+
+export async function downloadFile(path: string, filename: string, token?: string | null): Promise<void> {
+  const res = await fetch(`${API_BASE}${path}`, {
+    method: "GET",
+    headers: buildHeaders(token, false),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ detail: `Download failed (${res.status})` }));
+    throw new Error(err.detail || "Export failed");
   }
   const blob = await res.blob();
-  const ext = format === "markdown" ? "md" : format;
-  return {
-    blob,
-    filename: `${blueprint.blueprint_id.toLowerCase()}-proposal.${ext}`,
-  };
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
 }
 
-// --- Dynamic Knowledge Base (RAG Studio) ---
-
-export async function listKBDocuments(
-  session: AuthSession | null
-): Promise<KBDocumentSummary[]> {
-  const res = await fetch(`${API_BASE}/api/v1/kb/documents`, {
-    headers: authHeaders(session),
-    cache: "no-store",
-  });
-  return handleJson<KBDocumentSummary[]>(res);
+export function formatMoney(idr: number, currency: CurrencyCode = "IDR"): string {
+  if (!Number.isFinite(idr) || idr <= 0) return currency === "USD" ? "USD 0" : "Rp 0";
+  if (currency === "USD") {
+    const usd = idr / 16000;
+    if (usd >= 1_000_000) return `USD ${(usd / 1_000_000).toFixed(2)}M`;
+    if (usd >= 1_000) return `USD ${(usd / 1_000).toFixed(1)}K`;
+    return `USD ${Math.round(usd).toLocaleString("en-US")}`;
+  }
+  if (idr >= 1_000_000_000) return `Rp ${(idr / 1_000_000_000).toFixed(2)} M`;
+  if (idr >= 1_000_000) return `Rp ${Math.round(idr / 1_000_000)} Jt`;
+  return `Rp ${Math.round(idr).toLocaleString("id-ID")}`;
 }
 
-export async function uploadKBDocument(
-  file: File,
-  embeddingMode: "local_free" | "byok_api",
-  apiProvider: "gemini" | "openai",
-  session: AuthSession | null
-): Promise<KBDocumentSummary> {
-  const fd = new FormData();
-  fd.append("file", file);
-  fd.append("embedding_mode", embeddingMode);
-  fd.append("api_provider", apiProvider);
-  const res = await fetch(`${API_BASE}/api/v1/kb/documents`, {
-    method: "POST",
-    headers: authHeaders(session),
-    body: fd,
-  });
-  return handleJson<KBDocumentSummary>(res);
+export function companyMonogram(name: string): string {
+  const words = (name || "")
+    .replace(/^(PT|CV|RS|RSU|Bank|KAK|TOR|RFP|\[Pitch Handoff\])\s+/i, "")
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
+  if (words.length >= 2) return `${words[0][0]}${words[1][0]}`.toUpperCase();
+  return (words[0] || name || "RF").slice(0, 2).toUpperCase();
 }
 
-export async function deleteKBDocument(
-  docId: string,
-  session: AuthSession | null
-): Promise<void> {
-  const res = await fetch(`${API_BASE}/api/v1/kb/documents/${docId}`, {
-    method: "DELETE",
-    headers: authHeaders(session),
-  });
-  if (!res.ok) throw new Error(`Delete failed (HTTP ${res.status})`);
-}
+export const api = {
+  health: (token?: string | null) => req<Record<string, unknown>>("/api/v1/health", {}, token),
 
-export async function searchKBDocuments(
-  query: string,
-  session: AuthSession | null,
-  topK = 5
-): Promise<KBCitationHit[]> {
-  const res = await fetch(`${API_BASE}/api/v1/kb/search`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", ...authHeaders(session) },
-    body: JSON.stringify({ query, top_k: topK }),
-  });
-  return handleJson<KBCitationHit[]>(res);
-}
+  listProjects: (token?: string | null) =>
+    req<{ projects: ProjectRecord[]; metrics: PortfolioMetrics }>("/api/v1/projects", {}, token),
 
-// --- Multi-User Encrypted BYOK Credential Vault ---
+  getProject: (projectId: string, token?: string | null) =>
+    req<{ project: ProjectRecord }>(`/api/v1/projects/${projectId}`, {}, token),
 
-export async function fetchCredentials(
-  session: AuthSession | null
-): Promise<MaskedCredentialsResponse> {
-  const res = await fetch(`${API_BASE}/api/v1/credentials`, {
-    headers: authHeaders(session),
-    cache: "no-store",
-  });
-  return handleJson<MaskedCredentialsResponse>(res);
-}
+  deleteProject: (projectId: string, token?: string | null) =>
+    req<{ deleted: boolean }>(`/api/v1/projects/${projectId}`, { method: "DELETE" }, token),
 
-export async function saveCredentials(
-  payload: {
-    default_provider: "gemini" | "openai";
-    embedding_mode: "local_free" | "byok_api";
-    gemini_api_key?: string;
-    openai_api_key?: string;
-    openai_base_url?: string;
-    gemini_model?: string;
-    openai_model?: string;
+  launchProjectStream: (
+    payload: {
+      title: string;
+      client_label?: string;
+      brief_text?: string;
+      input_type: InputType;
+      execution_mode: ExecutionMode;
+      output_language: OutputLanguage;
+      currency: CurrencyCode;
+      contract_months: number;
+      discount_pct?: number;
+    },
+    token: string | null | undefined,
+    onEvent: (evt: StreamProgressEvent) => void,
+  ) =>
+    consumeSsePost<{ project: ProjectRecord; analysis: RfpAnalysisResult }>(
+      "/api/v1/projects/launch-stream",
+      payload as unknown as Record<string, unknown>,
+      token,
+      onEvent,
+    ),
+
+  launchProjectWithFiles: (
+    payload: {
+      title: string;
+      client_label?: string;
+      brief_text?: string;
+      input_type: InputType;
+      execution_mode: ExecutionMode;
+      output_language: OutputLanguage;
+      currency: CurrencyCode;
+      contract_months: number;
+      discount_pct?: number;
+      files: File[];
+    },
+    token?: string | null,
+  ) => {
+    const fd = new FormData();
+    fd.append("title", payload.title);
+    fd.append("client_label", payload.client_label || "");
+    fd.append("brief_text", payload.brief_text || "");
+    fd.append("input_type", payload.input_type);
+    fd.append("execution_mode", payload.execution_mode);
+    fd.append("output_language", payload.output_language);
+    fd.append("currency", payload.currency);
+    fd.append("contract_months", String(payload.contract_months));
+    fd.append("discount_pct", String(payload.discount_pct || 0));
+    payload.files.forEach((f) => fd.append("files", f));
+    return req<{ project: ProjectRecord; analysis: RfpAnalysisResult }>(
+      "/api/v1/projects/launch-with-files",
+      { method: "POST", body: fd },
+      token,
+    );
   },
-  session: AuthSession | null
-): Promise<MaskedCredentialsResponse> {
-  const res = await fetch(`${API_BASE}/api/v1/credentials`, {
-    method: "PUT",
-    headers: { "Content-Type": "application/json", ...authHeaders(session) },
-    body: JSON.stringify(payload),
-  });
-  return handleJson<MaskedCredentialsResponse>(res);
-}
 
-export async function clearCredentials(
-  session: AuthSession | null
-): Promise<void> {
-  const res = await fetch(`${API_BASE}/api/v1/credentials`, {
-    method: "DELETE",
-    headers: authHeaders(session),
-  });
-  if (!res.ok) throw new Error(`Clear failed (HTTP ${res.status})`);
-}
+  analyzeProjectStream: (
+    projectId: string,
+    payload: {
+      execution_mode: ExecutionMode;
+      output_language: OutputLanguage;
+      currency: CurrencyCode;
+      contract_months?: number;
+      discount_pct?: number;
+      architect_note?: string;
+    },
+    token: string | null | undefined,
+    onEvent: (evt: StreamProgressEvent) => void,
+  ) =>
+    consumeSsePost<{ project: ProjectRecord; analysis: RfpAnalysisResult }>(
+      `/api/v1/projects/${projectId}/analyze-stream`,
+      payload as unknown as Record<string, unknown>,
+      token,
+      onEvent,
+    ),
 
-export function getApiBaseUrl(): string {
-  return API_BASE;
-}
-
-// --- Persistent Per-Project Thread History (v3.0) ---
-
-export async function listProjects(
-  session: AuthSession | null
-): Promise<ProjectRecord[]> {
-  const res = await fetch(`${API_BASE}/api/v1/projects`, {
-    headers: authHeaders(session),
-    cache: "no-store",
-  });
-  return handleJson<ProjectRecord[]>(res);
-}
-
-export async function createProject(
-  payload: {
-    title: string;
-    client_label?: string;
-    input_type: "kak" | "tor" | "email_thread" | "rfp";
-    output_language: OutputLanguage;
-    currency: CurrencyCode;
-    brief_text?: string;
+  uploadProjectSources: (projectId: string, files: File[], token?: string | null) => {
+    const fd = new FormData();
+    files.forEach((f) => fd.append("files", f));
+    return req<{ files_processed: string[]; project: ProjectRecord }>(
+      `/api/v1/projects/${projectId}/sources/upload`,
+      { method: "POST", body: fd },
+      token,
+    );
   },
-  session: AuthSession | null
-): Promise<ProjectRecord> {
-  const res = await fetch(`${API_BASE}/api/v1/projects`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", ...authHeaders(session) },
-    body: JSON.stringify(payload),
-  });
-  return handleJson<ProjectRecord>(res);
-}
 
-export async function updateProject(
-  projectId: string,
-  payload: {
-    title?: string;
-    client_label?: string;
-    output_language?: OutputLanguage;
-    currency?: CurrencyCode;
-    brief_text?: string;
-    sources?: ProjectRecord["sources"];
-    blueprint?: SolutionBlueprintResponse | null;
+  addProjectNote: (projectId: string, title: string, content: string, token?: string | null) =>
+    req<{ project: ProjectRecord }>(
+      `/api/v1/projects/${projectId}/sources/note`,
+      { method: "POST", body: JSON.stringify({ title, content }) },
+      token,
+    ),
+
+  saveBoqBuilder: (
+    projectId: string,
+    payload: {
+      contract_months: number;
+      discount_pct: number;
+      items: Array<{
+        treatment: string;
+        solution_name: string;
+        matched_sku: string;
+        pricing_source: "catalog" | "ai_estimate";
+        billing_model: string;
+        unit_count: number;
+        unit_label: string;
+        unit_otc_idr: number;
+        unit_monthly_idr: number;
+        delivery_cost_ratio: number;
+        sizing_assumption: string;
+        rationale: string;
+      }>;
+    },
+    token?: string | null,
+  ) =>
+    req<{ project: ProjectRecord; analysis: RfpAnalysisResult }>(
+      `/api/v1/projects/${projectId}/boq-builder`,
+      { method: "PUT", body: JSON.stringify(payload) },
+      token,
+    ),
+
+  // Unified My Company & Shared Suite (100% synced with App #2)
+  suiteSync: (token?: string | null) => req<SuiteSyncData>("/api/v1/suite/sync", {}, token),
+
+  autoResearchCompany: (
+    payload: { company_name: string; website_url?: string },
+    token?: string | null,
+  ) =>
+    req<{
+      seller_profile: SellerCompanyProfile;
+      profile_sync_status: string;
+      model_used: string;
+      suggested_catalog?: Array<{
+        service_id: string;
+        name: string;
+        treatment: string;
+        billing_model: string;
+        uom: string;
+        otc_idr: number;
+        mrc_idr: number;
+        margin_pct: number;
+        notes: string;
+      }>;
+    }>(
+      "/api/v1/company/auto-research",
+      { method: "POST", body: JSON.stringify(payload) },
+      token,
+    ),
+
+  saveCompanyProfile: (profile: SellerCompanyProfile, token?: string | null) =>
+    req<{ seller_profile: SellerCompanyProfile; profile_sync_status: string }>(
+      "/api/v1/company/profile",
+      { method: "PUT", body: JSON.stringify(profile) },
+      token,
+    ),
+
+  uploadCompanyDocs: (files: File[], token?: string | null) => {
+    const fd = new FormData();
+    files.forEach((f) => fd.append("files", f));
+    return req<{ added: unknown[]; kb_count: number }>("/api/v1/company/documents", { method: "POST", body: fd }, token);
   },
-  session: AuthSession | null
-): Promise<ProjectRecord> {
-  const res = await fetch(`${API_BASE}/api/v1/projects/${projectId}`, {
-    method: "PATCH",
-    headers: { "Content-Type": "application/json", ...authHeaders(session) },
-    body: JSON.stringify(payload),
-  });
-  return handleJson<ProjectRecord>(res);
-}
 
-export async function deleteProject(
-  projectId: string,
-  session: AuthSession | null
-): Promise<void> {
-  const res = await fetch(`${API_BASE}/api/v1/projects/${projectId}`, {
-    method: "DELETE",
-    headers: authHeaders(session),
-  });
-  if (!res.ok) throw new Error(`Delete project failed (HTTP ${res.status})`);
-}
+  deleteCompanyDoc: (docId: string, token?: string | null) =>
+    req<{ deleted: boolean }>(`/api/v1/company/documents/${docId}`, { method: "DELETE" }, token),
 
-// --- Dynamic Multi-Treatment Product Catalog & Rate Card (v4.0) ---
+  searchCompanyKb: (query: string, topK = 6, token?: string | null) =>
+    req<{
+      query: string;
+      count: number;
+      hits: Array<{ chunk_id: string; doc_id: string; filename: string; page_number: number; content: string; score: number; source: string }>;
+    }>("/api/v1/company/kb/search", { method: "POST", body: JSON.stringify({ query, top_k: topK }) }, token),
 
-export async function listCatalog(
-  session: AuthSession | null
-): Promise<ServiceCatalogItem[]> {
-  const res = await fetch(`${API_BASE}/api/v1/catalog`, {
-    headers: authHeaders(session),
-    cache: "no-store",
-  });
-  return handleJson<ServiceCatalogItem[]>(res);
-}
+  addCompanyCatalogItem: (payload: Record<string, unknown>, token?: string | null) =>
+    req<{ item: unknown; rate_card_count: number }>(
+      "/api/v1/company/catalog",
+      { method: "POST", body: JSON.stringify(payload) },
+      token,
+    ),
 
-export async function upsertCatalogItem(
-  item: ServiceCatalogItem,
-  session: AuthSession | null
-): Promise<ServiceCatalogItem> {
-  const res = await fetch(`${API_BASE}/api/v1/catalog`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", ...authHeaders(session) },
-    body: JSON.stringify(item),
-  });
-  return handleJson<ServiceCatalogItem>(res);
-}
+  deleteCompanyCatalogItem: (serviceId: string, token?: string | null) =>
+    req<{ deleted: boolean }>(`/api/v1/company/catalog/${encodeURIComponent(serviceId)}`, { method: "DELETE" }, token),
 
-export async function deleteCatalogItem(
-  serviceId: string,
-  session: AuthSession | null
-): Promise<void> {
-  const res = await fetch(`${API_BASE}/api/v1/catalog/${encodeURIComponent(serviceId)}`, {
-    method: "DELETE",
-    headers: authHeaders(session),
-  });
-  if (!res.ok) throw new Error(`Delete SKU failed (HTTP ${res.status})`);
-}
+  saveCatalogBulk: (
+    items: Array<{
+      service_id: string;
+      name: string;
+      treatment: string;
+      billing_model: string;
+      uom: string;
+      otc_idr: number;
+      mrc_idr: number;
+      margin_pct: number;
+      notes?: string;
+    }>,
+    token?: string | null,
+  ) =>
+    req<{ saved_count: number; rate_card_count: number }>(
+      "/api/v1/company/catalog/bulk",
+      { method: "POST", body: JSON.stringify({ items }) },
+      token,
+    ),
 
-export async function clearCatalog(session: AuthSession | null): Promise<void> {
-  const res = await fetch(`${API_BASE}/api/v1/catalog`, {
-    method: "DELETE",
-    headers: authHeaders(session),
-  });
-  if (!res.ok) throw new Error(`Clear catalog failed (HTTP ${res.status})`);
-}
+  extractCatalogFromFile: (file: File, token?: string | null) => {
+    const fd = new FormData();
+    fd.append("file", file);
+    return req<{
+      summary: string;
+      source_name: string;
+      model_used: string;
+      items: Array<{
+        service_id: string;
+        name: string;
+        treatment: string;
+        billing_model: string;
+        uom: string;
+        otc_idr: number;
+        mrc_idr: number;
+        margin_pct: number;
+        notes: string;
+      }>;
+    }>("/api/v1/company/catalog/extract-file", { method: "POST", body: fd }, token);
+  },
 
-export async function seedStarterCatalog(
-  session: AuthSession | null
-): Promise<ServiceCatalogItem[]> {
-  const res = await fetch(`${API_BASE}/api/v1/catalog/seed-starter`, {
-    method: "POST",
-    headers: authHeaders(session),
-  });
-  return handleJson<ServiceCatalogItem[]>(res);
-}
+  extractCatalogFromText: (text: string, sourceName = "Pasted Quotation", token?: string | null) =>
+    req<{
+      summary: string;
+      source_name: string;
+      model_used: string;
+      items: Array<{
+        service_id: string;
+        name: string;
+        treatment: string;
+        billing_model: string;
+        uom: string;
+        otc_idr: number;
+        mrc_idr: number;
+        margin_pct: number;
+        notes: string;
+      }>;
+    }>("/api/v1/company/catalog/extract-text", { method: "POST", body: JSON.stringify({ text, source_name: sourceName }) }, token),
 
-export async function importCatalogSource(
-  params: { file?: File | null; pastedText?: string; autoSave?: boolean },
-  session: AuthSession | null
-): Promise<ServiceCatalogItem[]> {
-  const fd = new FormData();
-  if (params.file) fd.append("file", params.file);
-  if (params.pastedText) fd.append("pasted_text", params.pastedText);
-  fd.append("auto_save", params.autoSave ? "true" : "false");
-  const res = await fetch(`${API_BASE}/api/v1/catalog/import`, {
-    method: "POST",
-    headers: authHeaders(session),
-    body: fd,
-  });
-  return handleJson<ServiceCatalogItem[]>(res);
-}
+  deleteCatalogSku: (serviceId: string, token?: string | null) =>
+    req<{ deleted: boolean }>(`/api/v1/company/catalog/${encodeURIComponent(serviceId)}`, { method: "DELETE" }, token),
+
+  deleteMemory: (memoryId: string, token?: string | null) =>
+    req<{ deleted: boolean }>(`/api/v1/memory/${memoryId}`, { method: "DELETE" }, token),
+
+  // Shared Encrypted BYOK Vault (Vertex AI + Gemini + OpenAI + Live Model Scanner)
+  getVault: (token?: string | null) => req<VaultSummary>("/api/v1/vault", {}, token),
+
+  saveVault: (
+    payload: {
+      default_provider: "gemini" | "vertex" | "openai";
+      embedding_mode?: "local_free" | "byok_api";
+      gemini_api_key?: string;
+      openai_api_key?: string;
+      openai_base_url?: string;
+      gemini_model?: string;
+      openai_model?: string;
+      vertex_service_account_json?: string;
+      vertex_project_id?: string;
+      vertex_location?: string;
+      vertex_model?: string;
+    },
+    token?: string | null,
+  ) => req<VaultSummary>("/api/v1/vault", { method: "POST", body: JSON.stringify(payload) }, token),
+
+  scanVaultModels: (
+    payload: {
+      provider: "gemini" | "vertex" | "openai";
+      api_key?: string;
+      openai_base_url?: string;
+      vertex_service_account_json?: string;
+      vertex_project_id?: string;
+      vertex_location?: string;
+    },
+    token?: string | null,
+  ) =>
+    req<{ provider: string; count: number; models: Array<{ id: string; label: string; meta: string }> }>(
+      "/api/v1/vault/models",
+      { method: "POST", body: JSON.stringify(payload) },
+      token,
+    ),
+
+  clearVault: (token?: string | null) => req<{ cleared: boolean }>("/api/v1/vault", { method: "DELETE" }, token),
+};
