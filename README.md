@@ -56,13 +56,22 @@ Read the full design docs:
 
 ## Sprint Progress
 - [x] **Sprint 1:** Lean PRD, System Architecture, Synthetic Enterprise Catalog & Sample RFPs, Dual-Mode LLM Adapter, FastAPI Foundation
-- [ ] **Sprint 2:** PII Guardrail, Hybrid RAG Retriever, RFP Analyzer, Mermaid Architecture Generator, 3-Year TCO/ROI Engine, `pytest` Suite
+- [x] **Sprint 2:** PII Guardrail, Hybrid RAG Retriever (BM25 + Semantic RRF), Dual-Mode RFP Analyzer, Mermaid Architecture Generator, 3-Year TCO/ROI Engine, Markdown Exporter, `pytest` Suite (9/9 passing)
 - [ ] **Sprint 3:** Next.js Workbench UI, Interactive Mermaid & TCO Sliders, Supabase Auth Integration
 - [ ] **Sprint 4:** Docker for Hugging Face Spaces, Cloudflare Pages Deploy Config, GitHub Actions CI
 
 ---
 
-## Quickstart (Local Backend — Sprint 1)
+## Core API Endpoints (v0.2.0)
+- `GET /health` — Service status, default mode, and dataset metrics
+- `GET /api/v1/catalog` — Synthetic enterprise B2B service catalog
+- `GET /api/v1/samples` — Pre-loaded synthetic enterprise RFP scenarios
+- `POST /api/v1/guardrail/redact` — Standalone Pre-LLM PII redaction check
+- `POST /api/v1/analyze` — End-to-end RFP analysis (`demo` or `live` LLM mode)
+- `POST /api/v1/tco/simulate` — Real-time interactive 3-Year TCO, Margin & ROI simulation
+- `POST /api/v1/export/markdown` — Export generated blueprint to Markdown
+
+## Quickstart (Local Backend — Sprint 2)
 
 ```bash
 cd backend
@@ -70,6 +79,12 @@ python -m venv .venv
 # Windows PowerShell:
 .\.venv\Scripts\Activate.ps1
 pip install -r requirements.txt
+
+# Run automated test suite
+$env:PYTHONPATH = "."
+pytest -v
+
+# Start FastAPI server
 uvicorn app.main:app --reload --port 8000
 ```
 
