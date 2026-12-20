@@ -28,8 +28,10 @@ from pypdf import PdfReader
 
 from app.core.config import Settings, get_settings
 from app.core.llm_provider import LiveLLMClient
-from app.schemas.rfp import SellerCatalogItemCreate, SellerCompanyProfile
+from app.schemas.rfp import EvidenceCitation, SellerCatalogItemCreate, SellerCompanyProfile
 from app.services.shared_suite_store import SharedSuiteBridge
+
+_VALID_KB_CATEGORIES = {"general", "sla", "case_study", "certification", "pricing", "architecture", "company_profile", "compliance"}
 
 DEMO_SELLER_PROFILE = SellerCompanyProfile(
     company_name="Nusantara Digital Business (Demo)",
@@ -179,6 +181,7 @@ class SellerContextStore:
                     user_id TEXT NOT NULL,
                     filename TEXT NOT NULL,
                     source_type TEXT NOT NULL,
+                    category TEXT NOT NULL DEFAULT 'general',
                     page_count INTEGER NOT NULL DEFAULT 1,
                     extracted_text TEXT NOT NULL,
                     created_at TEXT NOT NULL
@@ -188,6 +191,7 @@ class SellerContextStore:
                     doc_id TEXT NOT NULL,
                     user_id TEXT NOT NULL,
                     filename TEXT NOT NULL,
+                    category TEXT NOT NULL DEFAULT 'general',
                     page_number INTEGER NOT NULL DEFAULT 1,
                     content TEXT NOT NULL,
                     created_at TEXT NOT NULL
@@ -203,6 +207,11 @@ class SellerContextStore:
                 );
                 """
             )
+            # Auto-migrate existing v5.0 KB tables to include `category`
+            for tbl in ("seller_company_docs", "seller_kb_chunks"):
+                cols = {r["name"] for r in conn.execute(f"PRAGMA table_info({tbl})").fetchall()}
+                if "category" not in cols:
+                    conn.execute(f"ALTER TABLE {tbl} ADD COLUMN category TEXT NOT NULL DEFAULT 'general'")
 
     def _sb_headers(self, access_token: str) -> dict[str, str]:
         return {
@@ -276,6 +285,12 @@ class SellerContextStore:
         access_token: str = "",
     ) -> tuple[SellerCompanyProfile, str]:
         now = datetime.now(timezone.utc).isoformat()
+        raw_color = (profile.brand_color or "#059669").strip()
+        brand_color = raw_color if re.match(r"^#[0-9a-fA-F]{3,8}$", raw_color) else "#059669"
+        clean_logo = (profile.brand_logo_data_url or "").strip()
+        if clean_logo and not (clean_logo.startswith("data:image/") or clean_logo.startswith("https://")):
+            clean_logo = ""
+        clean_logo = clean_logo[:350_000]  # Guard oversized data URLs
         clean = profile.model_copy(
             update={
                 "company_name": profile.company_name.strip(),
@@ -285,6 +300,10 @@ class SellerContextStore:
                 "key_differentiators": [x.strip() for x in profile.key_differentiators if x.strip()][:10],
                 "certifications_sla": profile.certifications_sla.strip(),
                 "presenter_team": profile.presenter_team.strip() or "Tim Enterprise Solution",
+                "brand_color": brand_color,
+                "brand_logo_data_url": clean_logo,
+                "proof_points": [x.strip() for x in profile.proof_points if x.strip()][:12],
+                "corporate_template_filename": Path(profile.corporate_template_filename).name if profile.corporate_template_filename else "",
                 "updated_at": now,
             }
         )
@@ -368,6 +387,37 @@ class SellerContextStore:
             "model_used": f"{meta.get('provider', 'byok')}:{meta.get('model', 'live')}",
         }
 
+    def save_corporate_template(
+        self,
+        user_id: str,
+        filename: str,
+        raw_bytes: bytes,
+        access_token: str = "",
+    ) -> SellerCompanyProfile:
+        """Store a corporate .pptx template safely under settings.template_dir and update profile."""
+        safe_orig = Path(filename or "corporate_template.pptx").name
+        if not safe_orig.lower().endswith(".pptx"):
+            raise ValueError("Template korporasi harus berformat .pptx.")
+        if not raw_bytes:
+            raise ValueError("File template .pptx kosong.")
+        if len(raw_bytes) > 30 * 1024 * 1024:
+            raise ValueError("Ukuran template .pptx melebihi batas 30 MB.")
+
+        base_dir = Path(getattr(self.settings, "template_dir", None) or (self.db_path.parent / "templates"))
+        user_slug = re.sub(r"[^a-zA-Z0-9_-]", "_", user_id)[:48] or "default"
+        target_dir = base_dir / user_slug
+        target_dir.mkdir(parents=True, exist_ok=True)
+        safe_name = re.sub(r"[^a-zA-Z0-9._-]", "_", safe_orig)
+        if not safe_name.lower().endswith(".pptx"):
+            safe_name = f"{safe_name}.pptx"
+        dest = target_dir / safe_name
+        dest.write_bytes(raw_bytes)
+
+        prof = self.get_profile(user_id, access_token=access_token)
+        updated_prof = prof.model_copy(update={"corporate_template_filename": safe_name})
+        saved, _ = self.save_profile(user_id, updated_prof, access_token=access_token)
+        return saved
+
     # 2. Chunked RAG KB
     def add_company_document(
         self,
@@ -375,7 +425,9 @@ class SellerContextStore:
         filename: str,
         raw: bytes,
         access_token: str = "",
+        category: str = "general",
     ) -> dict[str, Any]:
+        clean_cat = re.sub(r"[^a-z0-9_\-]", "_", (category or "general").strip().lower()) or "general"
         pages_pairs, page_count = extract_document_pages(filename, raw)
         doc_id = f"cdoc-{uuid.uuid4().hex[:10]}"
         ext = Path(filename).suffix.lower().lstrip(".") or "doc"
@@ -392,6 +444,7 @@ class SellerContextStore:
                         "doc_id": doc_id,
                         "user_id": user_id,
                         "filename": filename,
+                        "category": clean_cat,
                         "page_number": pno,
                         "content": sub,
                         "created_at": now,
@@ -412,6 +465,7 @@ class SellerContextStore:
                     "doc_id": doc_id,
                     "user_id": user_id,
                     "filename": filename,
+                    "category": clean_cat,
                     "page_number": 1,
                     "content": fallback_txt,
                     "created_at": now,
@@ -421,18 +475,21 @@ class SellerContextStore:
         with self._connect() as conn:
             conn.execute(
                 """
-                INSERT INTO seller_company_docs (doc_id, user_id, filename, source_type, page_count, extracted_text, created_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO seller_company_docs (doc_id, user_id, filename, source_type, category, page_count, extracted_text, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                 """,
-                (doc_id, user_id, filename, ext, max(1, page_count), full_text, now),
+                (doc_id, user_id, filename, ext, clean_cat, max(1, page_count), full_text, now),
             )
             conn.executemany(
                 """
-                INSERT INTO seller_kb_chunks (chunk_id, doc_id, user_id, filename, page_number, content, created_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO seller_kb_chunks (chunk_id, doc_id, user_id, filename, category, page_number, content, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 [
-                    (c["chunk_id"], c["doc_id"], c["user_id"], c["filename"], c["page_number"], c["content"], c["created_at"])
+                    (
+                        c["chunk_id"], c["doc_id"], c["user_id"], c["filename"],
+                        c["category"], c["page_number"], c["content"], c["created_at"],
+                    )
                     for c in chunks_to_store
                 ],
             )
@@ -442,24 +499,29 @@ class SellerContextStore:
             try:
                 base = self.settings.supabase_url.rstrip("/")
                 headers = self._sb_headers(access_token)
+                doc_payload = {
+                    "doc_id": doc_id,
+                    "user_id": user_id,
+                    "filename": filename,
+                    "source_type": ext,
+                    "category": clean_cat,
+                    "page_count": max(1, page_count),
+                    "chunk_count": len(chunks_to_store),
+                    "embedding_mode": "local_free",
+                    "created_at": now,
+                }
                 with httpx.Client(timeout=10.0) as client:
-                    r_doc = client.post(
-                        f"{base}/rest/v1/kb_documents",
-                        headers=headers,
-                        json={
-                            "doc_id": doc_id,
-                            "user_id": user_id,
-                            "filename": filename,
-                            "source_type": ext,
-                            "page_count": max(1, page_count),
-                            "chunk_count": len(chunks_to_store),
-                            "embedding_mode": "local_free",
-                            "created_at": now,
-                        },
-                    )
+                    r_doc = client.post(f"{base}/rest/v1/kb_documents", headers=headers, json=doc_payload)
+                    if r_doc.status_code == 400:
+                        doc_payload.pop("category", None)
+                        r_doc = client.post(f"{base}/rest/v1/kb_documents", headers=headers, json=doc_payload)
                     if r_doc.status_code in (200, 201, 204):
                         for i in range(0, len(chunks_to_store), 40):
-                            r_ch = client.post(f"{base}/rest/v1/kb_chunks", headers=headers, json=chunks_to_store[i : i + 40])
+                            batch = chunks_to_store[i : i + 40]
+                            r_ch = client.post(f"{base}/rest/v1/kb_chunks", headers=headers, json=batch)
+                            if r_ch.status_code == 400:
+                                safe_batch = [{k: v for k, v in c.items() if k != "category"} for c in batch]
+                                r_ch = client.post(f"{base}/rest/v1/kb_chunks", headers=headers, json=safe_batch)
                             if r_ch.status_code in (200, 201, 204):
                                 synced_chunks = True
             except Exception:
@@ -469,6 +531,7 @@ class SellerContextStore:
             "doc_id": doc_id,
             "filename": filename,
             "source_type": ext,
+            "category": clean_cat,
             "page_count": max(1, page_count),
             "chunk_count": len(chunks_to_store),
             "synced_to_supabase": synced_chunks,
@@ -492,11 +555,23 @@ class SellerContextStore:
                 pass
         return deleted
 
-    def list_company_documents(self, user_id: str, access_token: str = "") -> tuple[list[dict[str, Any]], str]:
+    def list_company_documents(
+        self,
+        user_id: str,
+        access_token: str = "",
+        category: str = "",
+    ) -> tuple[list[dict[str, Any]], str]:
+        cat_filter = re.sub(r"[^a-z0-9_\-]", "_", (category or "").strip().lower()).strip("_") if (category or "").strip() else ""
         with self._connect() as conn:
-            rows = conn.execute(
-                "SELECT * FROM seller_company_docs WHERE user_id = ? ORDER BY created_at DESC", (user_id,)
-            ).fetchall()
+            if cat_filter:
+                rows = conn.execute(
+                    "SELECT * FROM seller_company_docs WHERE user_id = ? AND lower(category) = ? ORDER BY created_at DESC",
+                    (user_id, cat_filter),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT * FROM seller_company_docs WHERE user_id = ? ORDER BY created_at DESC", (user_id,)
+                ).fetchall()
             chunk_counts = dict(
                 conn.execute(
                     "SELECT doc_id, COUNT(*) FROM seller_kb_chunks WHERE user_id = ? GROUP BY doc_id", (user_id,)
@@ -507,6 +582,7 @@ class SellerContextStore:
                 "doc_id": r["doc_id"],
                 "filename": r["filename"],
                 "source_type": r["source_type"],
+                "category": str(r["category"] if "category" in r.keys() and r["category"] else "general"),
                 "page_count": int(r["page_count"]),
                 "chunk_count": int(chunk_counts.get(r["doc_id"]) or 1),
                 "embedding_mode": "chunked_rag",
@@ -520,21 +596,39 @@ class SellerContextStore:
         merged = list(local_docs)
         for sd in shared_docs:
             if sd.get("doc_id") not in seen:
-                merged.append({**sd, "local": False})
+                sd_cat = str(sd.get("category") or "general").lower()
+                if cat_filter and sd_cat != cat_filter:
+                    continue
+                merged.append({**sd, "category": sd_cat, "local": False})
         return merged, ("local+supabase" if local_docs and src == "supabase_live" else ("local_saved" if local_docs else src))
 
-    def _load_all_chunks(self, user_id: str, access_token: str = "") -> list[dict[str, Any]]:
+    def _load_all_chunks(
+        self,
+        user_id: str,
+        access_token: str = "",
+        category: str = "",
+    ) -> list[dict[str, Any]]:
+        cat_filter = re.sub(r"[^a-z0-9_\-]", "_", (category or "").strip().lower()).strip("_") if (category or "").strip() else ""
         chunks_map: dict[str, dict[str, Any]] = {}
         with self._connect() as conn:
-            rows = conn.execute(
-                "SELECT chunk_id, doc_id, filename, page_number, content FROM seller_kb_chunks WHERE user_id = ? ORDER BY created_at DESC LIMIT 400",
-                (user_id,),
-            ).fetchall()
+            if cat_filter:
+                rows = conn.execute(
+                    "SELECT chunk_id, doc_id, filename, category, page_number, content FROM seller_kb_chunks "
+                    "WHERE user_id = ? AND lower(category) = ? ORDER BY created_at DESC LIMIT 400",
+                    (user_id, cat_filter),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT chunk_id, doc_id, filename, category, page_number, content FROM seller_kb_chunks "
+                    "WHERE user_id = ? ORDER BY created_at DESC LIMIT 400",
+                    (user_id,),
+                ).fetchall()
             for r in rows:
                 chunks_map[r["chunk_id"]] = {
                     "chunk_id": r["chunk_id"],
                     "doc_id": r["doc_id"],
                     "filename": r["filename"],
+                    "category": str(r["category"] if "category" in r.keys() and r["category"] else "general"),
                     "page_number": int(r["page_number"]),
                     "content": r["content"],
                     "source": "local",
@@ -544,18 +638,28 @@ class SellerContextStore:
             try:
                 url = (
                     f"{self.settings.supabase_url.rstrip('/')}/rest/v1/kb_chunks"
-                    f"?select=chunk_id,doc_id,filename,page_number,content&order=created_at.desc&limit=400"
+                    f"?select=chunk_id,doc_id,filename,category,page_number,content&order=created_at.desc&limit=400"
                 )
                 with httpx.Client(timeout=6.0) as client:
                     resp = client.get(url, headers=self._sb_headers(access_token))
+                    if resp.status_code == 400:
+                        url_fallback = (
+                            f"{self.settings.supabase_url.rstrip('/')}/rest/v1/kb_chunks"
+                            f"?select=chunk_id,doc_id,filename,page_number,content&order=created_at.desc&limit=400"
+                        )
+                        resp = client.get(url_fallback, headers=self._sb_headers(access_token))
                 if resp.status_code == 200:
                     for r in resp.json() or []:
                         cid = str(r.get("chunk_id") or "")
+                        rcat = str(r.get("category") or "general").lower()
+                        if cat_filter and rcat != cat_filter:
+                            continue
                         if cid and cid not in chunks_map and r.get("content"):
                             chunks_map[cid] = {
                                 "chunk_id": cid,
                                 "doc_id": str(r.get("doc_id") or ""),
                                 "filename": str(r.get("filename") or "kb_doc"),
+                                "category": rcat,
                                 "page_number": int(r.get("page_number") or 1),
                                 "content": str(r.get("content")),
                                 "source": "supabase",
@@ -570,8 +674,41 @@ class SellerContextStore:
         query: str,
         access_token: str = "",
         top_k: int = 8,
+        category: str = "",
+        user_creds: dict[str, str] | None = None,
     ) -> list[dict[str, Any]]:
-        all_chunks = self._load_all_chunks(user_id, access_token=access_token)
+        # Try Hybrid RAG (pgvector + FTS RRF) first when live JWT exists
+        if user_id != "demo-public" and access_token:
+            try:
+                from app.services import hybrid_rag
+
+                if hasattr(hybrid_rag, "search_kb_hybrid"):
+                    hybrid_hits = hybrid_rag.search_kb_hybrid(
+                        user_id=user_id,
+                        query=query,
+                        access_token=access_token,
+                        top_k=top_k,
+                        category=category,
+                        user_creds=user_creds,
+                    )
+                    if hybrid_hits:
+                        return [
+                            {
+                                "chunk_id": str(h.get("chunk_id") or ""),
+                                "doc_id": str(h.get("doc_id") or ""),
+                                "filename": str(h.get("filename") or "kb_doc"),
+                                "category": str(h.get("category") or category or "general"),
+                                "page_number": int(h.get("page_number") or 1),
+                                "content": str(h.get("content") or ""),
+                                "score": float(h.get("score") or 0.0),
+                                "source": str(h.get("source") or "hybrid_rag"),
+                            }
+                            for h in hybrid_hits[:top_k]
+                        ]
+            except Exception:
+                pass
+
+        all_chunks = self._load_all_chunks(user_id, access_token=access_token, category=category)
         if not all_chunks:
             return []
         q_tokens = _tokenize(query)
@@ -582,7 +719,7 @@ class SellerContextStore:
         df: Counter[str] = Counter()
         chunk_tokens_list: list[Counter[str]] = []
         for ch in all_chunks:
-            toks = Counter(_tokenize(f"{ch['filename']} {ch['content']}"))
+            toks = Counter(_tokenize(f"{ch['filename']} {ch.get('category', '')} {ch['content']}"))
             chunk_tokens_list.append(toks)
             for t in toks:
                 df[t] += 1
@@ -618,6 +755,96 @@ class SellerContextStore:
             if len(picked) >= top_k:
                 break
         return picked
+
+    def qa_test_kb(
+        self,
+        user_id: str,
+        question: str,
+        category: str = "",
+        top_k: int = 6,
+        access_token: str = "",
+        user_creds: dict[str, str] | None = None,
+    ) -> dict[str, Any]:
+        """Grounded Q&A test over company KB returning answer + verifiable EvidenceCitation dicts (E1, E2...)."""
+        clean_q = (question or "").strip()
+        hits = self.search_kb_chunks(
+            user_id=user_id,
+            query=clean_q,
+            access_token=access_token,
+            top_k=top_k,
+            category=category,
+            user_creds=user_creds,
+        )
+        citations: list[dict[str, Any]] = []
+        for idx, h in enumerate(hits, start=1):
+            cit = EvidenceCitation(
+                cite_id=f"E{idx}",
+                chunk_id=str(h.get("chunk_id") or ""),
+                filename=str(h.get("filename") or "kb_doc"),
+                page_number=int(h.get("page_number") or 1),
+                excerpt=str(h.get("content") or "")[:360],
+                source_type="kb",
+            )
+            citations.append(cit.model_dump())
+
+        if not hits:
+            return {
+                "question": clean_q,
+                "category": category,
+                "answer": "Belum ada dokumen Knowledge Base yang relevan untuk menjawab pertanyaan ini. Unggah brosur, SLA, atau studi kasus perusahaan terlebih dahulu.",
+                "citations": [],
+                "hits": [],
+                "provider_used": "local-extractive",
+            }
+
+        llm = LiveLLMClient()
+        if llm.is_live_ready(user_creds):
+            context_block = "\n\n".join(
+                f"[{c['cite_id']}] {c['filename']} (Hal {c['page_number']}):\n{hits[i]['content'][:900]}"
+                for i, c in enumerate(citations)
+            )
+            sys_prompt = (
+                "Kamu adalah Enterprise Knowledge Base Analyst. Jawab pertanyaan pengguna HANYA berdasarkan bukti dokumen di bawah. "
+                "Setiap klaim faktual WAJIB menyertakan sitasi [E1], [E2], dst. Jika informasi tidak ada di dokumen, nyatakan dengan jujur."
+            )
+            usr_prompt = (
+                f"Pertanyaan: {clean_q}\n\n=== BUKTI KNOWLEDGE BASE ===\n{context_block}\n\n"
+                'Kembalikan JSON valid: {"answer": "Jawaban terverifikasi dengan sitasi [E1]..."}'
+            )
+            try:
+                parsed, meta = llm.generate_json_strict(
+                    sys_prompt, usr_prompt, user_creds=user_creds, use_web_search=False, max_tokens=2048, temperature=0.15
+                )
+                ans = str(parsed.get("answer") or "").strip()
+                if ans:
+                    return {
+                        "question": clean_q,
+                        "category": category,
+                        "answer": ans,
+                        "citations": citations,
+                        "hits": hits,
+                        "provider_used": f"{meta.get('provider', 'byok')}:{meta.get('model', 'live')}",
+                    }
+            except Exception:
+                pass
+
+        # Deterministic extractive fallback citing [E1], [E2], ...
+        bullet_lines = [
+            f"- [{c['cite_id']}] ({c['filename']}, Hal {c['page_number']}): {c['excerpt'].replace(chr(10), ' ')}"
+            for c in citations[:4]
+        ]
+        answer = (
+            f"Berdasarkan pencarian Knowledge Base untuk \"{clean_q}\", berikut bukti paling relevan:\n"
+            + "\n".join(bullet_lines)
+        )
+        return {
+            "question": clean_q,
+            "category": category,
+            "answer": answer,
+            "citations": citations,
+            "hits": hits,
+            "provider_used": "local-extractive",
+        }
 
     def get_company_docs_prompt_context(
         self,

@@ -26,8 +26,11 @@ frontend/out/
 
 # Local DB / Vector Stores
 *.db
+*.db-wal
+*.db-shm
 *.sqlite3
 chroma_data/
+backend/data/templates/
 
 # OS / IDE
 .DS_Store

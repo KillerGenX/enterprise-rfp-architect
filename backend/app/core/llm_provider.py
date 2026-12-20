@@ -616,3 +616,169 @@ class LiveLLMClient:
             err_first = str(meta2.get("error") or err_first)
 
         raise RuntimeError(err_first or "Live AI did not return a valid JSON response.")
+
+    def generate_vision_ocr(
+        self,
+        image_bytes: bytes,
+        mime_type: str = "image/png",
+        user_creds: dict[str, str] | None = None,
+        page_hint: int = 1,
+    ) -> str:
+        """Transcribe a scanned PDF page or image using Vertex AI / Gemini Vision OCR."""
+        import base64
+
+        if not image_bytes:
+            return ""
+        provider, api_key, model, base_url = self.resolve_provider(user_creds)
+        if not api_key or provider not in ("gemini", "vertex"):
+            return ""
+
+        prompt = (
+            f"Transcribe ALL visible text from this scanned document page (page {page_hint}) verbatim. "
+            "Preserve original language (Indonesian or English), headings, clause numbering, dates, and numbers accurately. "
+            "Format any tables as clean Markdown tables (| col1 | col2 |). "
+            "Output only the transcribed content with no preamble, explanation, or markdown code fences."
+        )
+        b64_data = base64.b64encode(image_bytes).decode("ascii")
+        payload: dict[str, Any] = {
+            "contents": [
+                {
+                    "role": "user",
+                    "parts": [
+                        {"text": prompt},
+                        {"inlineData": {"mimeType": mime_type or "image/png", "data": b64_data}},
+                    ],
+                }
+            ],
+            "generationConfig": {"temperature": 0.0, "maxOutputTokens": 8192},
+        }
+
+        try:
+            if provider == "vertex":
+                proj_override, loc_raw = (base_url.split("|", 1) + ["global"])[:2]
+                access_token, eff_project, _ = mint_vertex_access_token(api_key, proj_override)
+                loc, host = _vertex_host(loc_raw)
+                url_v1 = (
+                    f"https://{host}/v1/projects/{eff_project}/locations/{loc}"
+                    f"/publishers/google/models/{model}:generateContent"
+                )
+                url_beta = (
+                    f"https://{host}/v1beta1/projects/{eff_project}/locations/{loc}"
+                    f"/publishers/google/models/{model}:generateContent"
+                )
+                headers = {
+                    "Authorization": f"Bearer {access_token}",
+                    "Content-Type": "application/json",
+                    "x-goog-user-project": eff_project,
+                }
+            else:
+                url_v1 = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+                url_beta = url_v1
+                headers = {"x-goog-api-key": api_key, "Content-Type": "application/json"}
+
+            with httpx.Client(timeout=httpx.Timeout(45.0, connect=12.0, write=15.0, pool=12.0)) as client:
+                resp = client.post(url_v1, headers=headers, json=payload)
+                active_url = url_v1
+                if resp.status_code == 404 and url_beta != url_v1:
+                    resp = client.post(url_beta, headers=headers, json=payload)
+                    active_url = url_beta
+                if resp.status_code == 429:
+                    time.sleep(1.5)
+                    resp = client.post(active_url, headers=headers, json=payload)
+
+            if resp.status_code != 200:
+                logger.warning("Vision OCR HTTP %s on %s:%s (page %s)", resp.status_code, provider, model, page_hint)
+                return ""
+            return _extract_gemini_text(resp.json()).strip()
+        except Exception as exc:
+            logger.warning("Vision OCR failed on %s (page %s): %s", provider, page_hint, exc.__class__.__name__)
+            return ""
+
+    def generate_embedding_768(
+        self,
+        text: str,
+        user_creds: dict[str, str] | None = None,
+    ) -> list[float] | None:
+        """Generate a 768-dimensional embedding via Gemini or Vertex AI. Returns None cleanly on failure."""
+        raw_text = (text or "").strip()
+        if not raw_text:
+            return None
+        clean_text = redact_pii(raw_text[:8000]).sanitized_text.strip()
+        if not clean_text:
+            return None
+
+        creds = user_creds or {}
+        default_prov = (creds.get("default_provider") or self.settings.llm_provider or "gemini").strip().lower()
+        gemini_key = (creds.get("gemini_api_key") or self.settings.gemini_api_key or "").strip()
+        vertex_sa = (creds.get("vertex_service_account_json") or "").strip()
+        vertex_proj = (creds.get("vertex_project_id") or "").strip()
+        vertex_loc = (creds.get("vertex_location") or "us-central1").strip()
+
+        providers_to_try: list[str] = []
+        if default_prov == "vertex" and vertex_sa:
+            providers_to_try.append("vertex")
+            if gemini_key:
+                providers_to_try.append("gemini")
+        else:
+            if gemini_key:
+                providers_to_try.append("gemini")
+            if vertex_sa:
+                providers_to_try.append("vertex")
+
+        if not providers_to_try:
+            return None
+
+        timeout = httpx.Timeout(15.0, connect=8.0, write=10.0, pool=8.0)
+        for prov in providers_to_try:
+            try:
+                if prov == "gemini":
+                    headers = {"x-goog-api-key": gemini_key, "Content-Type": "application/json"}
+                    with httpx.Client(timeout=timeout) as client:
+                        for emb_model in ("gemini-embedding-001", "text-embedding-004"):
+                            url = f"https://generativelanguage.googleapis.com/v1beta/models/{emb_model}:embedContent"
+                            body = {
+                                "model": f"models/{emb_model}",
+                                "content": {"parts": [{"text": clean_text}]},
+                                "outputDimensionality": 768,
+                            }
+                            resp = client.post(url, headers=headers, json=body)
+                            if resp.status_code == 200:
+                                vals = (resp.json().get("embedding") or {}).get("values") or []
+                                if isinstance(vals, list) and len(vals) == 768:
+                                    return [float(v) for v in vals]
+                            if resp.status_code in (401, 403):
+                                break
+                elif prov == "vertex":
+                    access_token, eff_project, _ = mint_vertex_access_token(vertex_sa, vertex_proj)
+                    locs = [vertex_loc] if vertex_loc and vertex_loc != "global" else ["us-central1"]
+                    if "us-central1" not in locs:
+                        locs.append("us-central1")
+                    headers = {
+                        "Authorization": f"Bearer {access_token}",
+                        "Content-Type": "application/json",
+                        "x-goog-user-project": eff_project,
+                    }
+                    body = {
+                        "instances": [{"content": clean_text}],
+                        "parameters": {"outputDimensionality": 768},
+                    }
+                    with httpx.Client(timeout=timeout) as client:
+                        for loc_candidate in locs:
+                            loc, host = _vertex_host(loc_candidate)
+                            url = (
+                                f"https://{host}/v1/projects/{eff_project}/locations/{loc}"
+                                "/publishers/google/models/text-embedding-004:predict"
+                            )
+                            resp = client.post(url, headers=headers, json=body)
+                            if resp.status_code == 200:
+                                preds = resp.json().get("predictions") or []
+                                vals = ((preds[0].get("embeddings") or {}).get("values") if preds else None) or []
+                                if isinstance(vals, list) and len(vals) == 768:
+                                    return [float(v) for v in vals]
+                            if resp.status_code in (401, 403):
+                                break
+            except Exception as exc:
+                logger.warning("Embedding generation failed via %s: %s", prov, exc.__class__.__name__)
+                continue
+
+        return None

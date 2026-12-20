@@ -1,55 +1,74 @@
-# DESIGN.md — AccountPilot (Enterprise Account Strategy Workstation)
+# DESIGN.md — RFP Architect (Warm Boutique Executive 2026)
 
-> Visual contract for **AccountPilot** (`autonomous-account-strategy-agent`). Every screen, component, PDF export, and PPTX slide must adhere to this specification so the interface reads like an institutional enterprise deal workstation—never a generic AI template.
+## Direction
+- **Product:** Enterprise RFP/KAK/TOR solutioning, commercial deal desk, compliance audit, and executive pitch workspace for enterprise solution architects.
+- **Character:** Editorial, calm, exact, architectural. Zero AI-template noise.
+- **World:** Warm archival ivory paper (`#FAF9F6`), recessed stone chrome (`#F5F3EE`), crisp pure white cards (`#FFFFFF`), refined charcoal primary actions (`#18181B`), and restrained deep emerald (`#059669`) strictly for live states, healthy margins, and active selection. Dark mode shifts smoothly to warm obsidian espresso (`#0F0F0E`).
+- **Moments:**
+  1. Living 5-node multi-agent execution schematic with animated light pulse and curved SVG autonomous revision loop arc (`Readiness < 78`).
+  2. Live 60fps Deal Desk instruments: Contract Value Waterfall chart and calibrated Margin Guardrail ruler with spring-driven needle.
+  3. Portfolio Readiness × Deal Value Quadrant Scatter Matrix (`Readiness = 78` crosshair).
+  4. Compliance Micro-Heatmap strip (`Mandatory Gugur × Category`) paired with a frosted right-hand Evidence Inspector Drawer.
+  5. Boardroom 16:9 Pitch Studio Theater with `Client Pitch` privacy curtain and `Ctrl+K` Command Palette.
+- **Signature:** Crisp hairline geometry (`1px` ink at `8%` opacity), `tabular-nums` alignment on all financial figures, and shared-layout spring pill indicators.
 
-## 1. Five-Line Design Direction
-- **Product:** Autonomous B2B account intelligence, KYC dossier, commercial deal sizer, and executive pitch studio for Enterprise Solution Architects.
-- **Character:** Calm, exact, institutional.
-- **World:** An executive investment-committee briefing room meets a modern relational CRM dossier (inspired by **Attio**, **Perplexity Finance**, **Linear**, and **Pitch**).
-- **Moments:** (1) The **Interactive 16:9 Pitch Studio Stage** with live audience switching (`Client Pitch` vs `Internal Deal Desk`), and (2) the **Live Commercial Deal Sizer & Chart** where adjusting site/cluster quantities recalculates 3-year contract value instantaneously.
-- **Signature:** Hairline `1px` structural grids with inline verified evidence citation chips (`E1`, `E2`) and right-aligned `tabular-nums` IDR/USD financial figures.
+## Color Tokens
 
-## 2. Color System (Graphite Neutral Ramp + Restrained Emerald)
-| Token | Light Mode | Dark Mode | Usage |
-|---|---|---|---|
-| `--bg-app` | `#FAFAFA` | `#0F1012` | Base canvas |
-| `--bg-sidebar` | `#F4F4F5` | `#141518` | Left collapsible rail & right KYC inspector rail |
-| `--bg-surface` | `#FFFFFF` | `#18191D` | Primary editorial/table plane & elevated sheets |
-| `--bg-subtle` | `#F1F2F4` | `#202227` | Hover rows, input wells, segmented tracks |
-| `--border-hairline` | `rgba(15, 23, 42, 0.08)` | `rgba(248, 250, 252, 0.08)` | Structural dividers, table rules, inspector borders |
-| `--border-strong` | `rgba(15, 23, 42, 0.16)` | `rgba(248, 250, 252, 0.16)` | Active inputs and focus framing |
-| `--text-primary` | `#111318` | `#F3F4F6` | Headings, entity names, primary financial numbers |
-| `--text-secondary` | `#4B5563` | `#A1A6B3` | Body prose, table cells, descriptions |
-| `--text-muted` | `#717786` | `#6E7483` | Metadata labels, timestamps, secondary icons |
-| `--accent` | `#059669` | `#10B981` | Active indicator, positive financial delta, key metric highlight |
-| `--btn-primary-bg` | `#111318` | `#F3F4F6` | High-contrast monochrome primary CTA (text inverted) |
+### Light Mode (Default)
+| Token | Value | Role |
+|---|---|---|
+| `--bg-app` | `#FAF9F6` | Main canvas (warm archival ivory) |
+| `--bg-sidebar` | `#F5F3EE` | Navigation rail & recessed chrome |
+| `--bg-surface` | `#FFFFFF` | Elevated paper surfaces & tables |
+| `--bg-subtle` | `#F2EFE9` | Tracks, pills, inactive segments |
+| `--border-hairline` | `rgba(24, 24, 27, 0.08)` | Quiet structural borders |
+| `--border-strong` | `rgba(24, 24, 27, 0.16)` | Interactive & focused borders |
+| `--text-primary` | `#18181B` | Primary headings & figures |
+| `--text-secondary` | `#52525B` | Body copy & secondary controls |
+| `--text-muted` | `#71717A` | Captions, hints, meta labels |
+| `--cta-bg` / `--cta-fg` | `#18181B` / `#FAF9F6` | Primary charcoal CTA button |
+| `--accent` | `#059669` | Selection, live dot, healthy signal |
+| `--accent-strong` | `#047857` | High-contrast accent ink on light |
+| `--accent-soft` | `rgba(5, 150, 105, 0.09)` | Subtle selected tint |
+| `--accent-border` | `rgba(5, 150, 105, 0.24)` | Active subtle ring |
 
-**Strict Surface Rules:**
-- Zero hue gradients, zero colored glows, zero soft pastel background washes (`bg-rose-500/5`, `bg-blue-500/5`) spanning full cards.
-- Semantic tones (`emerald` approved/low-risk, `amber` waiting/moderate, `rose` rejected/high-risk) appear **only** as `6px` status dots, subtle text, or compact `1px` outlined pills.
+### Dark Mode (`.dark`)
+| Token | Value | Role |
+|---|---|---|
+| `--bg-app` | `#0F0F0E` | Warm obsidian espresso canvas |
+| `--bg-sidebar` | `#141312` | Recessed sidebar |
+| `--bg-surface` | `#191816` | Primary elevated card |
+| `--bg-subtle` | `#23211E` | Recessed pill & track |
+| `--border-hairline` | `rgba(250, 250, 249, 0.09)` | Subtle hairline dividers |
+| `--border-strong` | `rgba(250, 250, 249, 0.18)` | Hover/focus hairlines |
+| `--text-primary` | `#FAFAF9` | Primary headings & figures |
+| `--text-secondary` | `#A8A29E` | Secondary body copy |
+| `--text-muted` | `#78716C` | Captions & metadata |
+| `--cta-bg` / `--cta-fg` | `#FAFAF9` / `#0F0F0E` | High-contrast inverted primary CTA |
+| `--accent` | `#34D399` | Live state & healthy margin signal |
+| `--accent-strong` | `#10B981` | Strong accent stroke/fill |
 
-## 3. Typography
-- **Interface Sans:** System variable UI sans (`-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif`) — no `next/font/google` network fetches.
-- **Data / Monospace:** System monospace (`ui-monospace, SFMono-Regular, Menlo, Consolas, monospace`) with `font-variant-numeric: tabular-nums` on all currency, percentages, scores, SKUs, and evidence IDs.
-- **Scale & Weights:** Only weights `400` and `500` (`600` sparingly for page titles & totals). Never `700+`. Sentence case everywhere—zero `ALL CAPS` wide-tracked section labels.
-  - Page title: `20px / 28px`, weight `600`, tracking `-0.02em`
-  - Section title: `14px / 20px`, weight `500`
-  - Body & table text: `13px / 20px`, weight `400`
-  - Metadata / micro-labels: `12px / 16px`, weight `400` (hard floor `12px`)
+### Semantic Status
+- Healthy / Comply / Strong Bid: `--status-ok` (`#047857` light / `#34D399` dark)
+- Tight / Partial / Conditional: `--status-warn` (`#B45309` light / `#FBBF24` dark)
+- Blocker / Gap / High Risk: `--status-danger` (`#BE123C` light / `#FB7185` dark)
+- Info / Neutral / Handoff: `--status-info` (`#1D4ED8` light / `#60A5FA` dark)
 
-## 4. Layout Architecture (Edge-to-Edge Split Workstation)
-- **Left Navigation Rail:** Collapsible (`Expanded 220px` / `Collapsed 56px` / `Expand on hover`), `34px` row height, `16px` monochrome icons (`strokeWidth={1.5}`).
-- **Accounts Hub (Command & Pipeline):**
-  - Clean single-row **Spotlight Command Bar** at top (target company input + inline engine selector + primary monochrome button; optional PDF/URL/notes collapsed cleanly).
-  - Single horizontal **4-column hairline-divided KPI strip** (no 4 floating bubbly cards with fake sparklines).
-  - **High-density relational table** (Company monogram avatar, Legal/KYC Risk Tier, Operational Footprint, Wedge, right-aligned 3-Yr Sizing, Readiness, Status dot).
-- **Account Dossier Workspace (Asymmetric 2-Column Split):**
-  - **Left/Main Pane (~68%):** Clean underline tabs (`Strategy & Sizer` · `Stakeholders & Battlecard` · `Pitch Studio (8 Slides)` · `Signals & Docs` · `Outreach & Automation`) + sticky hairline approval/export header.
-  - **Right Persistent KYC Inspector Rail (~32%, `320px–360px`):** Always-visible **Corporate KYC Fact Sheet** (Legal Entity, Ownership/Ticker, HQ, Operational Scale, Est. IT Spend, Credit/TOP Risk Rating, Installed Tech Stack, Regulatory Mandates) + inline Field Intel steering box.
-- **Pitch Studio (Slide 01–08):**
-  - Left vertical thumbnail filmstrip (`01 Cover`, `02 KYC & Footprint`, `03 Signals`, `04 Cost of Inaction`, `05 Architecture`, `06 Commercial Sizing`, `07 Differentiation`, `08 30-60-90 Plan`).
-  - Center locked `16:9` high-contrast slide stage + Audience Toggle (`Client-Facing Pitch` vs `Internal Deal Desk Review`).
+## Typography & Hierarchy
+- Primary UI: clean humanist system sans (`-apple-system, BlinkMacSystemFont, "Segoe UI", "Inter", Roboto, sans-serif`). Zero `next/font/google` dependency for safe static export.
+- Numeric & ID/code values: monospace (`ui-monospace, SFMono-Regular, Menlo, Consolas, monospace`) with `font-variant-numeric: tabular-nums`.
+- Sentence case everywhere — zero uppercase tracked eyebrows/kickers.
+- Weights `400`, `500`, `600` (avoid `800–900` shouting headers).
 
-## 5. Copy & Domain Language
-- UI chrome in crisp, concise English; generated enterprise deliverables default to professional **Bahasa Indonesia + Rupiah (`IDR`)** with `EN`/`USD` toggle.
-- Zero exclamation marks, zero hype adjectives, zero emojis in UI controls.
+## Motion Choreography (Framer Motion)
+- Spring physics: `{ type: "spring", stiffness: 400, damping: 34 }` for sliding pills (`layoutId`), drawers, and ruler needles.
+- Optical focus-pull: `opacity 0→1`, `y 6→0`, `blur 4px→0` in `220ms` (`[0.22, 1, 0.36, 1]`).
+- Animated numeric rollers for live TCO, margin, and readiness metrics.
+- Respects `prefers-reduced-motion: reduce`.
+
+## Hard Guardrails
+- No purple/blue/neon gradients or colored glow halos.
+- No emojis in UI chrome — use `lucide-react` single-stroke icons (`1.5px–1.75px`).
+- No side-colored thick bars on rounded cards.
+- No nested bordered cards inside bordered cards; use hairline dividers, soft tints, and slide-over drawers.
+- Zero backend changes required.

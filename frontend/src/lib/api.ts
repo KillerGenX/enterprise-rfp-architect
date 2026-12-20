@@ -1,7 +1,9 @@
 import type {
   CurrencyCode,
+  EvidenceCitation,
   ExecutionMode,
   InputType,
+  LearnedMemoryItem,
   OutputLanguage,
   PortfolioMetrics,
   ProjectRecord,
@@ -243,16 +245,20 @@ export const api = {
     payload: {
       contract_months: number;
       discount_pct: number;
+      ppn_pct?: number;
+      usd_fx_rate?: number;
       items: Array<{
         treatment: string;
         solution_name: string;
         matched_sku: string;
         pricing_source: "catalog" | "ai_estimate";
         billing_model: string;
+        currency?: CurrencyCode;
         unit_count: number;
         unit_label: string;
         unit_otc_idr: number;
         unit_monthly_idr: number;
+        unit_cogs_idr?: number | null;
         delivery_cost_ratio: number;
         sizing_assumption: string;
         rationale: string;
@@ -263,6 +269,83 @@ export const api = {
     req<{ project: ProjectRecord; analysis: RfpAnalysisResult }>(
       `/api/v1/projects/${projectId}/boq-builder`,
       { method: "PUT", body: JSON.stringify(payload) },
+      token,
+    ),
+
+  // v6.0 Guided Tender Shredding, Discussion, Grounded Q&A & Outcome Learning
+  shredProject: (
+    payload: {
+      title: string;
+      client_label?: string;
+      brief_text?: string;
+      input_type: InputType;
+      output_language: OutputLanguage;
+      currency: CurrencyCode;
+      execution_mode: ExecutionMode;
+      files?: File[];
+    },
+    token?: string | null,
+  ) => {
+    const fd = new FormData();
+    fd.append("title", payload.title);
+    fd.append("client_label", payload.client_label || "");
+    fd.append("brief_text", payload.brief_text || "");
+    fd.append("input_type", payload.input_type);
+    fd.append("output_language", payload.output_language);
+    fd.append("currency", payload.currency);
+    fd.append("execution_mode", payload.execution_mode);
+    (payload.files || []).forEach((f) => fd.append("files", f));
+    return req<{ project: ProjectRecord }>(
+      "/api/v1/projects/shred",
+      { method: "POST", body: fd },
+      token,
+    );
+  },
+
+  discussProject: (
+    projectId: string,
+    payload: { message: string; execution_mode: ExecutionMode },
+    token?: string | null,
+  ) =>
+    req<{
+      project: ProjectRecord;
+      reply: {
+        msg_id: string;
+        role: string;
+        content: string;
+        quick_replies?: string[];
+        timestamp?: string;
+      };
+    }>(
+      `/api/v1/projects/${projectId}/discuss`,
+      { method: "POST", body: JSON.stringify(payload) },
+      token,
+    ),
+
+  askTender: (
+    projectId: string,
+    payload: { question: string; execution_mode: ExecutionMode; top_k?: number },
+    token?: string | null,
+  ) =>
+    req<{
+      question: string;
+      answer: string;
+      citations: EvidenceCitation[];
+      provider_used: string;
+    }>(
+      `/api/v1/projects/${projectId}/ask`,
+      { method: "POST", body: JSON.stringify(payload) },
+      token,
+    ),
+
+  recordProjectOutcome: (
+    projectId: string,
+    payload: { outcome_status: string; outcome_reason?: string },
+    token?: string | null,
+  ) =>
+    req<{ project: ProjectRecord }>(
+      `/api/v1/projects/${projectId}/outcome`,
+      { method: "POST", body: JSON.stringify(payload) },
       token,
     ),
 
@@ -301,11 +384,37 @@ export const api = {
       token,
     ),
 
-  uploadCompanyDocs: (files: File[], token?: string | null) => {
+  uploadCompanyDocs: (files: File[], token?: string | null, category = "general") => {
     const fd = new FormData();
+    fd.append("category", category);
     files.forEach((f) => fd.append("files", f));
     return req<{ added: unknown[]; kb_count: number }>("/api/v1/company/documents", { method: "POST", body: fd }, token);
   },
+
+  uploadCompanyTemplate: (file: File, token?: string | null) => {
+    const fd = new FormData();
+    fd.append("file", file);
+    return req<{ seller_profile: SellerCompanyProfile }>(
+      "/api/v1/company/template",
+      { method: "POST", body: fd },
+      token,
+    );
+  },
+
+  testKbQa: (
+    payload: { question: string; category?: string; top_k?: number },
+    token?: string | null,
+  ) =>
+    req<{
+      question: string;
+      answer: string;
+      citations: EvidenceCitation[];
+      provider_used: string;
+    }>(
+      "/api/v1/company/kb/qa",
+      { method: "POST", body: JSON.stringify(payload) },
+      token,
+    ),
 
   deleteCompanyDoc: (docId: string, token?: string | null) =>
     req<{ deleted: boolean }>(`/api/v1/company/documents/${docId}`, { method: "DELETE" }, token),
@@ -388,6 +497,13 @@ export const api = {
 
   deleteCatalogSku: (serviceId: string, token?: string | null) =>
     req<{ deleted: boolean }>(`/api/v1/company/catalog/${encodeURIComponent(serviceId)}`, { method: "DELETE" }, token),
+
+  pinMemory: (memoryId: string, pinned: boolean, token?: string | null) =>
+    req<{ memory: LearnedMemoryItem }>(
+      `/api/v1/memory/${memoryId}/pin`,
+      { method: "PUT", body: JSON.stringify({ pinned }) },
+      token,
+    ),
 
   deleteMemory: (memoryId: string, token?: string | null) =>
     req<{ deleted: boolean }>(`/api/v1/memory/${memoryId}`, { method: "DELETE" }, token),

@@ -59,6 +59,10 @@ class SellerCompanyProfile(BaseModel):
     key_differentiators: list[str] = Field(default_factory=list)
     certifications_sla: str = Field(default="", max_length=300)
     presenter_team: str = Field(default="Tim Enterprise Solution", max_length=120)
+    brand_color: str = Field(default="#059669", max_length=24)
+    brand_logo_data_url: str = Field(default="")
+    proof_points: list[str] = Field(default_factory=list)
+    corporate_template_filename: str = Field(default="", max_length=200)
     updated_at: str = ""
 
 
@@ -73,9 +77,11 @@ class SellerCatalogItemCreate(BaseModel):
     treatment: ProductTreatment = "ICT Service"
     billing_model: str = "OTC+MRC"
     uom: str = "Unit / Bulan"
+    currency: CurrencyCode = "IDR"
     otc_idr: float = Field(default=0.0, ge=0)
     mrc_idr: float = Field(default=0.0, ge=0)
     margin_pct: float = Field(default=35.0, ge=0, le=95)
+    floor_margin_pct: float = Field(default=18.0, ge=0, le=90)
     notes: str = ""
 
 
@@ -91,6 +97,17 @@ class CatalogExtractTextRequest(BaseModel):
 class KbSearchRequest(BaseModel):
     query: str = Field(..., min_length=1, max_length=300)
     top_k: int = Field(default=6, ge=1, le=20)
+    category: str = ""
+
+
+class KbQaRequest(BaseModel):
+    question: str = Field(..., min_length=2, max_length=600)
+    category: str = ""
+    top_k: int = Field(default=6, ge=1, le=12)
+
+
+class MemoryPinRequest(BaseModel):
+    pinned: bool = True
 
 
 # ==============================================================================
@@ -122,12 +139,23 @@ class VaultModelScanRequest(BaseModel):
 # ==============================================================================
 # RFP / KAK / TOR v5.0 ANALYSIS DOMAIN MODELS
 # ==============================================================================
+class EvidenceCitation(BaseModel):
+    cite_id: str
+    chunk_id: str = ""
+    filename: str
+    page_number: int = 1
+    excerpt: str = ""
+    source_type: str = "kb"
+
+
 class ExtractedRequirement(BaseModel):
     req_id: str
     domain: str
     priority: Literal["Mandatory (Gugur)", "Must-Have", "Should-Have", "Nice-to-Have"] = "Must-Have"
     summary: str
     compliance_tags: list[str] = Field(default_factory=list)
+    source_page: int | None = None
+    source_filename: str = ""
 
 
 class ComplianceItem(BaseModel):
@@ -138,6 +166,8 @@ class ComplianceItem(BaseModel):
     status: Literal["Comply", "Partial", "Gap"] = "Comply"
     evidence_source: str = ""
     mitigation_note: str = ""
+    source_page: int | None = None
+    evidence_citations: list[EvidenceCitation] = Field(default_factory=list)
 
 
 class AanwijzingQuestion(BaseModel):
@@ -179,10 +209,13 @@ class BoqLineItem(BaseModel):
     matched_sku: str = ""
     pricing_source: Literal["catalog", "ai_estimate"] = "ai_estimate"
     billing_model: str = "OTC+MRC"
+    currency: CurrencyCode = "IDR"
     unit_count: float = Field(default=1.0, gt=0, le=5000)
     unit_label: str = "Unit"
     unit_otc_idr: float = Field(default=0.0, ge=0)
     unit_monthly_idr: float = Field(default=0.0, ge=0)
+    unit_cogs_idr: float = Field(default=0.0, ge=0)
+    line_cogs_idr: float = Field(default=0.0, ge=0)
     delivery_cost_ratio: float = Field(default=0.58, ge=0.05, le=0.95)
     contract_months: int = Field(default=36, ge=1, le=120)
     line_total_idr: float = 0.0
@@ -198,10 +231,12 @@ class BoqBuilderItemInput(BaseModel):
     matched_sku: str = ""
     pricing_source: Literal["catalog", "ai_estimate"] = "catalog"
     billing_model: str = "OTC+MRC"
+    currency: CurrencyCode = "IDR"
     unit_count: float = Field(default=1.0, gt=0, le=5000)
     unit_label: str = "Unit"
     unit_otc_idr: float = Field(default=0.0, ge=0)
     unit_monthly_idr: float = Field(default=0.0, ge=0)
+    unit_cogs_idr: float | None = Field(default=None, ge=0)
     delivery_cost_ratio: float = Field(default=0.58, ge=0.05, le=0.95)
     sizing_assumption: str = ""
     rationale: str = ""
@@ -210,7 +245,9 @@ class BoqBuilderItemInput(BaseModel):
 class BoqBuilderSaveRequest(BaseModel):
     contract_months: int = Field(default=36, ge=1, le=120)
     discount_pct: float = Field(default=0.0, ge=0.0, le=45.0)
-    items: list[BoqBuilderItemInput] = Field(..., min_length=1, max_length=30)
+    ppn_pct: float = Field(default=11.0, ge=0.0, le=20.0)
+    usd_fx_rate: float = Field(default=16000.0, gt=1000.0, le=50000.0)
+    items: list[BoqBuilderItemInput] = Field(..., min_length=1, max_length=40)
 
 
 class RfpNodeTrace(BaseModel):
@@ -268,6 +305,10 @@ class RfpAnalysisResult(BaseModel):
     discount_idr: float = 0.0
     net_tco_idr: float = 0.0
     net_tco_usd: float = 0.0
+    ppn_pct: float = 11.0
+    ppn_idr: float = 0.0
+    grand_total_with_ppn_idr: float = 0.0
+    usd_fx_rate: float = 16000.0
     blended_margin_pct: float = 40.0
     margin_guardrail_status: Literal["Healthy", "Tight", "Approval Needed"] = "Healthy"
     requirements: list[ExtractedRequirement] = Field(default_factory=list)
@@ -280,6 +321,9 @@ class RfpAnalysisResult(BaseModel):
     risk_register: list[RiskItem] = Field(default_factory=list)
     implementation_plan: list[ImplementationPhase] = Field(default_factory=list)
     slides: list[RfpSlide] = Field(default_factory=list)
+    three_persona_critique: dict[str, Any] = Field(default_factory=dict)
+    precedent_projects: list[dict[str, Any]] = Field(default_factory=list)
+    evidence_registry: list[EvidenceCitation] = Field(default_factory=list)
     memory_sources_used: list[str] = Field(default_factory=list)
     node_traces: list[RfpNodeTrace] = Field(default_factory=list)
     architect_notes: list[str] = Field(default_factory=list)
@@ -325,6 +369,26 @@ class ProjectNoteRequest(BaseModel):
     content: str = Field(..., min_length=10, max_length=60000)
 
 
+ProjectStage = Literal["INTAKE", "SHREDDED", "SOLUTIONING", "DEAL_DESK", "READY"]
+OutcomeStatus = Literal["", "Won", "Lost (Price)", "Lost (Technical)", "No Decision"]
+
+
+class ShredDiscussRequest(BaseModel):
+    message: str = Field(..., min_length=2, max_length=2000)
+    execution_mode: ExecutionMode = "free_python"
+
+
+class TenderAskRequest(BaseModel):
+    question: str = Field(..., min_length=2, max_length=800)
+    execution_mode: ExecutionMode = "free_python"
+    top_k: int = Field(default=6, ge=1, le=12)
+
+
+class ProjectOutcomeRequest(BaseModel):
+    outcome_status: OutcomeStatus
+    outcome_reason: str = Field(default="", max_length=600)
+
+
 class ProjectRecord(BaseModel):
     id: str
     user_id: str
@@ -338,6 +402,15 @@ class ProjectRecord(BaseModel):
     analysis: RfpAnalysisResult | None = None
     net_tco: float | None = None
     source_origin: Literal["rfp_architect", "accountpilot_handoff"] = "rfp_architect"
+    current_stage: ProjectStage = "INTAKE"
+    discussion: list[dict[str, Any]] = Field(default_factory=list)
+    shred_summary: dict[str, Any] | None = None
+    outcome_status: str = ""
+    outcome_reason: str = ""
+    ppn_pct: float = 11.0
+    usd_fx_rate: float = 16000.0
+    chunk_count: int = 0
+    ocr_pages_count: int = 0
     created_at: str = ""
     updated_at: str = ""
 

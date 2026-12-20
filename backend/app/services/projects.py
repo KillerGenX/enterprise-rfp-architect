@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 import uuid
 from datetime import datetime, timezone
@@ -17,6 +18,18 @@ import httpx
 
 from app.core.config import Settings, get_settings
 from app.schemas.rfp import PortfolioMetrics, ProjectRecord, RfpAnalysisResult
+
+_VALID_STAGES = {"INTAKE", "SHREDDED", "SOLUTIONING", "DEAL_DESK", "READY"}
+_PREC_STOPWORDS = {
+    "dan", "yang", "untuk", "dari", "pada", "dengan", "atau", "dalam", "akan", "tidak", "dapat",
+    "ini", "itu", "oleh", "sebagai", "serta", "juga", "the", "and", "for", "with", "from", "that",
+    "this", "are", "was", "were", "has", "have", "per", "pt", "tbk", "kak", "tor", "rfp", "proyek",
+}
+
+
+def _simple_tokens(text: str) -> set[str]:
+    words = re.findall(r"[a-z0-9][a-z0-9\-/+]{1,}", (text or "").lower())
+    return {w for w in words if w not in _PREC_STOPWORDS and len(w) >= 2}
 
 
 class ProjectStore:
@@ -49,11 +62,38 @@ class ProjectStore:
                     sources_json TEXT NOT NULL DEFAULT '[]',
                     blueprint_json TEXT,
                     net_tco REAL,
+                    current_stage TEXT NOT NULL DEFAULT 'INTAKE',
+                    discussion_json TEXT NOT NULL DEFAULT '[]',
+                    shred_summary_json TEXT,
+                    outcome_status TEXT NOT NULL DEFAULT '',
+                    outcome_reason TEXT NOT NULL DEFAULT '',
+                    ppn_pct REAL NOT NULL DEFAULT 11.0,
+                    usd_fx_rate REAL NOT NULL DEFAULT 16000.0,
+                    chunk_count INTEGER NOT NULL DEFAULT 0,
+                    ocr_pages_count INTEGER NOT NULL DEFAULT 0,
                     created_at TEXT NOT NULL,
                     updated_at TEXT NOT NULL
                 )
                 """
             )
+            # Auto-migrate existing v5.0 local SQLite tables safely
+            existing_cols = {
+                row["name"] for row in conn.execute("PRAGMA table_info(rfp_projects)").fetchall()
+            }
+            migrations = [
+                ("current_stage", "TEXT NOT NULL DEFAULT 'INTAKE'"),
+                ("discussion_json", "TEXT NOT NULL DEFAULT '[]'"),
+                ("shred_summary_json", "TEXT"),
+                ("outcome_status", "TEXT NOT NULL DEFAULT ''"),
+                ("outcome_reason", "TEXT NOT NULL DEFAULT ''"),
+                ("ppn_pct", "REAL NOT NULL DEFAULT 11.0"),
+                ("usd_fx_rate", "REAL NOT NULL DEFAULT 16000.0"),
+                ("chunk_count", "INTEGER NOT NULL DEFAULT 0"),
+                ("ocr_pages_count", "INTEGER NOT NULL DEFAULT 0"),
+            ]
+            for col_name, col_def in migrations:
+                if col_name not in existing_cols:
+                    conn.execute(f"ALTER TABLE rfp_projects ADD COLUMN {col_name} {col_def}")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_projects_user ON rfp_projects(user_id, updated_at DESC)")
             conn.execute("CREATE TABLE IF NOT EXISTS app_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
 
@@ -137,6 +177,45 @@ class ProjectStore:
             except Exception:
                 raw_sources = []
         analysis = self._parse_analysis(d.get("analysis") if "analysis" in d else d.get("blueprint_json"))
+        raw_discussion = d.get("discussion") if "discussion" in d else d.get("discussion_json")
+        if isinstance(raw_discussion, str):
+            try:
+                raw_discussion = json.loads(raw_discussion)
+            except Exception:
+                raw_discussion = []
+        raw_shred = d.get("shred_summary") if "shred_summary" in d else d.get("shred_summary_json")
+        if isinstance(raw_shred, str):
+            try:
+                raw_shred = json.loads(raw_shred)
+            except Exception:
+                raw_shred = None
+        if not isinstance(raw_shred, dict):
+            raw_shred = None
+
+        raw_stage = str(d.get("current_stage") or "INTAKE").upper()
+        stage = raw_stage if raw_stage in _VALID_STAGES else "INTAKE"
+
+        try:
+            ppn_pct = float(d["ppn_pct"]) if d.get("ppn_pct") is not None else (analysis.ppn_pct if analysis else 11.0)
+        except (TypeError, ValueError):
+            ppn_pct = 11.0
+        try:
+            usd_fx_rate = (
+                float(d["usd_fx_rate"]) if d.get("usd_fx_rate") is not None else (analysis.usd_fx_rate if analysis else 16000.0)
+            )
+        except (TypeError, ValueError):
+            usd_fx_rate = 16000.0
+        if usd_fx_rate <= 0:
+            usd_fx_rate = 16000.0
+        try:
+            chunk_count = int(d["chunk_count"]) if d.get("chunk_count") is not None else 0
+        except (TypeError, ValueError):
+            chunk_count = 0
+        try:
+            ocr_pages_count = int(d["ocr_pages_count"]) if d.get("ocr_pages_count") is not None else 0
+        except (TypeError, ValueError):
+            ocr_pages_count = 0
+
         net_tco = d.get("net_tco")
         if analysis and analysis.net_tco_idr > 0:
             net_tco = analysis.net_tco_idr if d.get("currency", "IDR") == "IDR" else analysis.net_tco_usd
@@ -153,6 +232,15 @@ class ProjectStore:
             analysis=analysis,
             net_tco=float(net_tco) if net_tco is not None else None,
             source_origin="accountpilot_handoff" if is_handoff else "rfp_architect",
+            current_stage=stage,  # type: ignore[arg-type]
+            discussion=raw_discussion if isinstance(raw_discussion, list) else [],
+            shred_summary=raw_shred,
+            outcome_status=str(d.get("outcome_status") or ""),
+            outcome_reason=str(d.get("outcome_reason") or ""),
+            ppn_pct=ppn_pct,
+            usd_fx_rate=usd_fx_rate,
+            chunk_count=max(0, chunk_count),
+            ocr_pages_count=max(0, ocr_pages_count),
             created_at=str(d.get("created_at") or ""),
             updated_at=str(d.get("updated_at") or ""),
         )
@@ -184,12 +272,21 @@ class ProjectStore:
                     bp_str = json.dumps(bp_val) if isinstance(bp_val, dict) else (bp_val if isinstance(bp_val, str) else None)
                     src_val = r.get("sources_json") or []
                     src_str = json.dumps(src_val) if not isinstance(src_val, str) else src_val
+                    disc_val = r.get("discussion_json")
+                    disc_str = json.dumps(disc_val, ensure_ascii=False) if isinstance(disc_val, list) else (disc_val if isinstance(disc_val, str) else None)
+                    shred_val = r.get("shred_summary_json")
+                    shred_str = json.dumps(shred_val, ensure_ascii=False) if isinstance(shred_val, dict) else (shred_val if isinstance(shred_val, str) else None)
+                    raw_stage = str(r.get("current_stage") or "INTAKE").upper()
+                    stage_val = raw_stage if raw_stage in _VALID_STAGES else "INTAKE"
                     conn.execute(
                         """
                         INSERT INTO rfp_projects (
                             id, user_id, title, client_label, input_type, output_language, currency,
-                            brief_text, sources_json, blueprint_json, net_tco, created_at, updated_at
-                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                            brief_text, sources_json, blueprint_json, net_tco,
+                            current_stage, discussion_json, shred_summary_json,
+                            outcome_status, outcome_reason, ppn_pct, usd_fx_rate,
+                            chunk_count, ocr_pages_count, created_at, updated_at
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                         ON CONFLICT(id) DO UPDATE SET
                             title = excluded.title,
                             client_label = excluded.client_label,
@@ -200,6 +297,15 @@ class ProjectStore:
                             sources_json = excluded.sources_json,
                             blueprint_json = excluded.blueprint_json,
                             net_tco = excluded.net_tco,
+                            current_stage = COALESCE(NULLIF(excluded.current_stage, ''), rfp_projects.current_stage),
+                            discussion_json = CASE WHEN ? THEN excluded.discussion_json ELSE rfp_projects.discussion_json END,
+                            shred_summary_json = CASE WHEN ? THEN excluded.shred_summary_json ELSE rfp_projects.shred_summary_json END,
+                            outcome_status = CASE WHEN ? THEN excluded.outcome_status ELSE rfp_projects.outcome_status END,
+                            outcome_reason = CASE WHEN ? THEN excluded.outcome_reason ELSE rfp_projects.outcome_reason END,
+                            ppn_pct = CASE WHEN ? THEN excluded.ppn_pct ELSE rfp_projects.ppn_pct END,
+                            usd_fx_rate = CASE WHEN ? THEN excluded.usd_fx_rate ELSE rfp_projects.usd_fx_rate END,
+                            chunk_count = CASE WHEN ? THEN excluded.chunk_count ELSE rfp_projects.chunk_count END,
+                            ocr_pages_count = CASE WHEN ? THEN excluded.ocr_pages_count ELSE rfp_projects.ocr_pages_count END,
                             updated_at = excluded.updated_at
                         """,
                         (
@@ -214,8 +320,25 @@ class ProjectStore:
                             src_str,
                             bp_str,
                             float(r["net_tco"]) if r.get("net_tco") is not None else None,
+                            stage_val,
+                            disc_str if disc_str is not None else "[]",
+                            shred_str,
+                            str(r.get("outcome_status") or ""),
+                            str(r.get("outcome_reason") or ""),
+                            float(r["ppn_pct"]) if r.get("ppn_pct") is not None else 11.0,
+                            float(r["usd_fx_rate"]) if r.get("usd_fx_rate") is not None else 16000.0,
+                            int(r["chunk_count"]) if r.get("chunk_count") is not None else 0,
+                            int(r["ocr_pages_count"]) if r.get("ocr_pages_count") is not None else 0,
                             str(r.get("created_at") or rem_upd or datetime.now(timezone.utc).isoformat()),
                             rem_upd or datetime.now(timezone.utc).isoformat(),
+                            1 if "discussion_json" in r and disc_str is not None else 0,
+                            1 if "shred_summary_json" in r else 0,
+                            1 if "outcome_status" in r else 0,
+                            1 if "outcome_reason" in r else 0,
+                            1 if "ppn_pct" in r and r.get("ppn_pct") is not None else 0,
+                            1 if "usd_fx_rate" in r and r.get("usd_fx_rate") is not None else 0,
+                            1 if "chunk_count" in r and r.get("chunk_count") is not None else 0,
+                            1 if "ocr_pages_count" in r and r.get("ocr_pages_count") is not None else 0,
                         ),
                     )
         except Exception:
@@ -225,27 +348,38 @@ class ProjectStore:
         if rec.user_id == "demo-public" or not (access_token and self.settings.supabase_configured):
             return
         url = f"{self.settings.supabase_url.rstrip('/')}/rest/v1/rfp_projects"
+        base_payload = {
+            "id": rec.id,
+            "user_id": rec.user_id,
+            "title": rec.title,
+            "client_label": rec.client_label,
+            "input_type": rec.input_type,
+            "output_language": rec.output_language,
+            "currency": rec.currency,
+            "brief_text": rec.brief_text,
+            "sources_json": rec.sources,
+            "blueprint_json": rec.analysis.model_dump() if rec.analysis else None,
+            "net_tco": rec.net_tco,
+            "created_at": rec.created_at,
+            "updated_at": rec.updated_at,
+        }
+        v6_payload = {
+            **base_payload,
+            "current_stage": rec.current_stage,
+            "discussion_json": rec.discussion,
+            "shred_summary_json": rec.shred_summary,
+            "outcome_status": rec.outcome_status,
+            "outcome_reason": rec.outcome_reason,
+            "ppn_pct": rec.ppn_pct,
+            "usd_fx_rate": rec.usd_fx_rate,
+            "chunk_count": rec.chunk_count,
+            "ocr_pages_count": rec.ocr_pages_count,
+        }
         try:
             with httpx.Client(timeout=6.0) as client:
-                client.post(
-                    url,
-                    headers=self._sb_headers(access_token),
-                    json={
-                        "id": rec.id,
-                        "user_id": rec.user_id,
-                        "title": rec.title,
-                        "client_label": rec.client_label,
-                        "input_type": rec.input_type,
-                        "output_language": rec.output_language,
-                        "currency": rec.currency,
-                        "brief_text": rec.brief_text,
-                        "sources_json": rec.sources,
-                        "blueprint_json": rec.analysis.model_dump() if rec.analysis else None,
-                        "net_tco": rec.net_tco,
-                        "created_at": rec.created_at,
-                        "updated_at": rec.updated_at,
-                    },
-                )
+                resp = client.post(url, headers=self._sb_headers(access_token), json=v6_payload)
+                if resp.status_code == 400:
+                    client.post(url, headers=self._sb_headers(access_token), json=base_payload)
         except Exception:
             pass
 
@@ -367,6 +501,192 @@ class ProjectStore:
         if updated:
             self._push_supabase_project(updated, access_token)
         return updated
+
+    def update_project_fields(
+        self,
+        user_id: str,
+        project_id: str,
+        access_token: str = "",
+        **fields: Any,
+    ) -> ProjectRecord | None:
+        """Update arbitrary v6.0 project fields cleanly in SQLite + best-effort Supabase PATCH."""
+        existing = self.get_project(user_id, project_id, access_token=access_token)
+        if not existing:
+            return None
+
+        col_updates: dict[str, Any] = {}
+        sb_patch: dict[str, Any] = {}
+        base_cols = {
+            "title", "client_label", "input_type", "output_language", "currency",
+            "brief_text", "sources_json", "blueprint_json", "net_tco", "updated_at",
+        }
+
+        for key, val in fields.items():
+            if key in ("title", "client_label", "input_type", "output_language", "currency", "brief_text", "outcome_status", "outcome_reason"):
+                col_updates[key] = str(val or "")
+                sb_patch[key] = col_updates[key]
+            elif key == "current_stage":
+                st = str(val or "INTAKE").upper()
+                if st not in _VALID_STAGES:
+                    st = "INTAKE"
+                col_updates["current_stage"] = st
+                sb_patch["current_stage"] = st
+            elif key in ("sources", "sources_json"):
+                parsed = val if isinstance(val, list) else (json.loads(val) if isinstance(val, str) and val else [])
+                col_updates["sources_json"] = json.dumps(parsed, ensure_ascii=False)
+                sb_patch["sources_json"] = parsed
+            elif key in ("discussion", "discussion_json"):
+                parsed = val if isinstance(val, list) else (json.loads(val) if isinstance(val, str) and val else [])
+                col_updates["discussion_json"] = json.dumps(parsed, ensure_ascii=False)
+                sb_patch["discussion_json"] = parsed
+            elif key in ("shred_summary", "shred_summary_json"):
+                if val is None:
+                    col_updates["shred_summary_json"] = None
+                    sb_patch["shred_summary_json"] = None
+                else:
+                    parsed = val if isinstance(val, dict) else (json.loads(val) if isinstance(val, str) and val else None)
+                    col_updates["shred_summary_json"] = json.dumps(parsed, ensure_ascii=False) if parsed is not None else None
+                    sb_patch["shred_summary_json"] = parsed
+            elif key in ("analysis", "blueprint_json"):
+                if val is None:
+                    col_updates["blueprint_json"] = None
+                    sb_patch["blueprint_json"] = None
+                elif isinstance(val, RfpAnalysisResult):
+                    col_updates["blueprint_json"] = val.model_dump_json()
+                    sb_patch["blueprint_json"] = val.model_dump()
+                    eff_cur = col_updates.get("currency", existing.currency)
+                    nt = val.net_tco_idr if eff_cur == "IDR" else val.net_tco_usd
+                    col_updates["net_tco"] = float(nt)
+                    sb_patch["net_tco"] = float(nt)
+                elif isinstance(val, dict):
+                    col_updates["blueprint_json"] = json.dumps(val, ensure_ascii=False)
+                    sb_patch["blueprint_json"] = val
+                elif isinstance(val, str):
+                    col_updates["blueprint_json"] = val
+                    try:
+                        sb_patch["blueprint_json"] = json.loads(val)
+                    except Exception:
+                        sb_patch["blueprint_json"] = None
+            elif key == "net_tco":
+                col_updates["net_tco"] = float(val) if val is not None else None
+                sb_patch["net_tco"] = col_updates["net_tco"]
+            elif key in ("ppn_pct", "usd_fx_rate"):
+                if val is not None:
+                    col_updates[key] = float(val)
+                    sb_patch[key] = float(val)
+            elif key in ("chunk_count", "ocr_pages_count"):
+                if val is not None:
+                    col_updates[key] = max(0, int(val))
+                    sb_patch[key] = max(0, int(val))
+
+        if not col_updates:
+            return existing
+
+        now = datetime.now(timezone.utc).isoformat()
+        col_updates["updated_at"] = now
+        sb_patch["updated_at"] = now
+
+        set_clause = ", ".join(f"{col} = ?" for col in col_updates)
+        params = list(col_updates.values()) + [project_id, user_id]
+        with self._connect() as conn:
+            conn.execute(f"UPDATE rfp_projects SET {set_clause} WHERE id = ? AND user_id = ?", params)
+
+        if user_id != "demo-public" and access_token and self.settings.supabase_configured:
+            url = f"{self.settings.supabase_url.rstrip('/')}/rest/v1/rfp_projects?id=eq.{project_id}"
+            headers = {
+                "apikey": self.settings.supabase_publishable_key,
+                "Authorization": f"Bearer {access_token}",
+                "Content-Type": "application/json",
+                "Prefer": "return=minimal",
+            }
+            try:
+                with httpx.Client(timeout=6.0) as client:
+                    resp = client.patch(url, headers=headers, json=sb_patch)
+                    if resp.status_code == 400:
+                        safe_patch = {k: v for k, v in sb_patch.items() if k in base_cols}
+                        if safe_patch:
+                            client.patch(url, headers=headers, json=safe_patch)
+            except Exception:
+                pass
+
+        return self.get_project(user_id, project_id)
+
+    def find_precedent_projects(
+        self,
+        user_id: str,
+        query_text: str,
+        exclude_project_id: str = "",
+        limit: int = 3,
+    ) -> list[dict[str, Any]]:
+        """Find similar analyzed/closed RFP projects using token overlap, boosting 'Won' outcomes."""
+        q_tokens = _simple_tokens(query_text)
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM rfp_projects WHERE user_id = ? ORDER BY updated_at DESC LIMIT 80",
+                (user_id,),
+            ).fetchall()
+
+        scored: list[tuple[float, dict[str, Any]]] = []
+        for row in rows:
+            rec = self._dict_to_record(dict(row))
+            if exclude_project_id and rec.id == exclude_project_id:
+                continue
+            if not rec.analysis and not rec.outcome_status:
+                continue
+
+            industry = rec.analysis.detected_industry if rec.analysis else ""
+            doc_text = " ".join(
+                [
+                    rec.title,
+                    rec.client_label,
+                    industry,
+                    rec.brief_text[:1200],
+                    rec.outcome_status,
+                    rec.outcome_reason,
+                ]
+            )
+            doc_tokens = _simple_tokens(doc_text)
+            if not doc_tokens:
+                continue
+            if q_tokens:
+                overlap = len(q_tokens & doc_tokens)
+                denom = max(1, min(len(q_tokens), len(doc_tokens)))
+                base_sim = overlap / denom
+            else:
+                base_sim = 0.1
+
+            is_won = rec.outcome_status.lower() == "won"
+            is_lost = rec.outcome_status.lower().startswith("lost")
+            boost = 0.35 if is_won else (0.05 if is_lost else 0.0)
+            score = round(min(1.5, base_sim + boost), 3)
+            if q_tokens and base_sim <= 0.0 and not is_won:
+                continue
+
+            scored.append(
+                (
+                    score,
+                    {
+                        "project_id": rec.id,
+                        "title": rec.title,
+                        "client_label": rec.client_label or rec.title,
+                        "industry": industry or "Enterprise",
+                        "outcome_status": rec.outcome_status or "Analyzed",
+                        "outcome_reason": rec.outcome_reason,
+                        "contract_months": rec.analysis.contract_months if rec.analysis else 36,
+                        "net_tco_idr": round(rec.analysis.net_tco_idr, 0) if rec.analysis else float(rec.net_tco or 0.0),
+                        "blended_margin_pct": rec.analysis.blended_margin_pct if rec.analysis else None,
+                        "bid_readiness_score": rec.analysis.bid_readiness_score if rec.analysis else None,
+                        "similarity_score": score,
+                        "summary": (
+                            f"{rec.title} ({rec.outcome_status or 'Analyzed'})"
+                            + (f" — {rec.outcome_reason[:140]}" if rec.outcome_reason else "")
+                        ),
+                    },
+                )
+            )
+
+        scored.sort(key=lambda pair: pair[0], reverse=True)
+        return [item for _, item in scored[: max(1, limit)]]
 
     def delete_project(self, user_id: str, project_id: str, access_token: str = "") -> bool:
         with self._connect() as conn:

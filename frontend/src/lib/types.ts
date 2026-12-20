@@ -3,6 +3,15 @@ export type CurrencyCode = "IDR" | "USD";
 export type ExecutionMode = "free_python" | "live_byok";
 export type InputType = "kak" | "tor" | "rfp" | "email_thread" | "handoff";
 
+export interface EvidenceCitation {
+  cite_id: string;
+  chunk_id?: string;
+  filename: string;
+  page_number: number;
+  excerpt: string;
+  source_type?: string;
+}
+
 export interface SellerCompanyProfile {
   company_name: string;
   business_unit: string;
@@ -11,6 +20,10 @@ export interface SellerCompanyProfile {
   key_differentiators: string[];
   certifications_sla: string;
   presenter_team: string;
+  brand_color?: string;
+  brand_logo_data_url?: string;
+  proof_points?: string[];
+  corporate_template_filename?: string;
   updated_at?: string;
 }
 
@@ -20,6 +33,8 @@ export interface ExtractedRequirement {
   priority: "Mandatory (Gugur)" | "Must-Have" | "Should-Have" | "Nice-to-Have";
   summary: string;
   compliance_tags: string[];
+  source_page?: number | null;
+  source_filename?: string;
 }
 
 export interface ComplianceItem {
@@ -30,6 +45,8 @@ export interface ComplianceItem {
   status: "Comply" | "Partial" | "Gap";
   evidence_source: string;
   mitigation_note: string;
+  source_page?: number | null;
+  evidence_citations?: EvidenceCitation[];
 }
 
 export interface AanwijzingQuestion {
@@ -71,10 +88,13 @@ export interface BoqLineItem {
   matched_sku: string;
   pricing_source: "catalog" | "ai_estimate";
   billing_model: string;
+  currency?: CurrencyCode;
   unit_count: number;
   unit_label: string;
   unit_otc_idr: number;
   unit_monthly_idr: number;
+  unit_cogs_idr?: number;
+  line_cogs_idr?: number;
   delivery_cost_ratio: number;
   contract_months: number;
   line_total_idr: number;
@@ -138,6 +158,10 @@ export interface RfpAnalysisResult {
   discount_idr: number;
   net_tco_idr: number;
   net_tco_usd: number;
+  ppn_pct?: number;
+  ppn_idr?: number;
+  grand_total_with_ppn_idr?: number;
+  usd_fx_rate?: number;
   blended_margin_pct: number;
   margin_guardrail_status: "Healthy" | "Tight" | "Approval Needed";
   requirements: ExtractedRequirement[];
@@ -150,11 +174,24 @@ export interface RfpAnalysisResult {
   risk_register: RiskItem[];
   implementation_plan: ImplementationPhase[];
   slides: RfpSlide[];
+  three_persona_critique?: Record<string, unknown>;
+  precedent_projects?: Array<{ id?: string; title?: string; client_label?: string; outcome_status?: string; similarity?: number }>;
+  evidence_registry?: EvidenceCitation[];
   memory_sources_used: string[];
   node_traces: RfpNodeTrace[];
   architect_notes: string[];
   created_at: string;
   updated_at: string;
+}
+
+export type ProjectStage = "INTAKE" | "SHREDDED" | "SOLUTIONING" | "DEAL_DESK" | "READY";
+
+export interface DiscussionTurn {
+  msg_id: string;
+  role: "assistant" | "user";
+  content: string;
+  quick_replies?: string[];
+  timestamp?: string;
 }
 
 export interface ProjectRecord {
@@ -172,11 +209,29 @@ export interface ProjectRecord {
     source_type?: string;
     page_count?: number;
     char_count?: number;
+    ocr_pages?: number;
     excerpt?: string;
   }>;
   analysis: RfpAnalysisResult | null;
   net_tco: number | null;
   source_origin: "rfp_architect" | "accountpilot_handoff";
+  current_stage?: ProjectStage;
+  discussion?: DiscussionTurn[];
+  shred_summary?: {
+    go_no_go_score?: number;
+    go_no_go_verdict?: string;
+    detected_industry?: string;
+    detected_contract_months?: number;
+    mandatory_clauses?: Array<{ clause: string; source_page?: number; filename?: string; risk?: string }>;
+    scope_highlights?: string[];
+    key_risks?: string[];
+  } | null;
+  outcome_status?: string;
+  outcome_reason?: string;
+  ppn_pct?: number;
+  usd_fx_rate?: number;
+  chunk_count?: number;
+  ocr_pages_count?: number;
   created_at: string;
   updated_at: string;
 }
@@ -218,6 +273,7 @@ export interface LearnedMemoryItem {
   industry: string;
   memory_type: string;
   summary: string;
+  pinned?: boolean;
   created_at: string;
 }
 
@@ -232,9 +288,11 @@ export interface SuiteSyncData {
     treatment: string;
     billing_model: string;
     uom: string;
+    currency?: CurrencyCode;
     otc_idr: number;
     mrc_idr: number;
     margin_pct: number;
+    floor_margin_pct?: number;
     notes?: string;
   }>;
   kb_source: string;
@@ -246,6 +304,7 @@ export interface SuiteSyncData {
     page_count: number;
     chunk_count: number;
     embedding_mode: string;
+    category?: string;
     preview?: string;
   }>;
   memory_sync_status?: string;
